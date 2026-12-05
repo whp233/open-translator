@@ -1,6 +1,66 @@
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const DEFAULT_MODEL = 'deepseek-chat';
 
+/**
+ * 获取当前 API Base URL 下可用的模型列表（兼容 OpenAI /models、/v1/models 及常见中转格式）。
+ */
+export async function listAvailableModels({
+  apiKey = '',
+  baseUrl = DEFAULT_BASE_URL,
+  timeoutMs = 15000,
+} = {}) {
+  const cleanBase = String(baseUrl || DEFAULT_BASE_URL).trim().replace(/\/$/, '');
+  const candidates = cleanBase.endsWith('/v1')
+    ? [`${cleanBase}/models`]
+    : [`${cleanBase}/models`, `${cleanBase}/v1/models`];
+
+  const headers = {};
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  let lastErr = null;
+  for (const endpoint of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(endpoint, { method: 'GET', headers, signal: controller.signal });
+      const raw = await res.text();
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        lastErr = new Error(`接口返回非 JSON (HTTP ${res.status})`);
+        continue;
+      }
+      if (!res.ok || data?.error) {
+        lastErr = new Error(data?.error?.message || `获取模型失败 (HTTP ${res.status})`);
+        if (res.status === 404) continue;
+        throw lastErr;
+      }
+      const list = Array.isArray(data?.data)
+        ? data.data
+        : Array.isArray(data?.models)
+          ? data.models
+          : Array.isArray(data)
+            ? data
+            : [];
+      const ids = Array.from(
+        new Set(
+          list
+            .map((m) => (typeof m === 'string' ? m : m?.id || m?.name || ''))
+            .map((s) => String(s).trim())
+            .filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b));
+      return { models: ids, endpoint };
+    } catch (err) {
+      lastErr = err.name === 'AbortError' ? new Error('获取模型列表超时') : err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr || new Error('未能从接口获取到模型列表');
+}
+
 function extractJsonObject(text) {
   const trimmed = String(text || '').trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);

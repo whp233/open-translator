@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { executeOcr } from './ocr/provider.js';
 import { guessMimeType, runDeepSeekOcr, ocrSingleImage } from './ocr/deepseek-ocr.js';
 import { parseCollageOcrText } from './ocr/collage.js';
-import { translateMangaBoxes, extractWorkGlossary } from './translate/deepseek-chat.js';
+import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from './translate/deepseek-chat.js';
 import { checkWorkerHealth, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
 import { ProjectStore } from './storage/project-store.js';
 
@@ -490,6 +490,14 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
           baseUrl,
           model,
         });
+        return sendJson(res, 200, result);
+      }
+
+      // 10c. 获取可用模型列表
+      if (method === 'GET' && path === '/api/models') {
+        const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
+        const baseUrl = url.searchParams.get('baseUrl') || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
+        const result = await listAvailableModels({ apiKey, baseUrl });
         return sendJson(res, 200, result);
       }
 

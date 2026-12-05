@@ -2,7 +2,7 @@ import { state } from './state.js';
 
 export async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (state.settings.apiKey) {
+  if (state.settings.apiKey && !headers['X-DeepSeek-Key']) {
     headers['X-DeepSeek-Key'] = state.settings.apiKey;
   }
   const res = await fetch(path, { ...options, headers });

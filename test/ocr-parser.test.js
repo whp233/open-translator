@@ -200,6 +200,28 @@ test('HTTP Server 工程重命名、页面排序/删除、静态资源与并发�
     assert.equal(jsRes.status, 200);
     const traversal = await fetch(`${base}/../package.json`);
     assert.ok(traversal.status === 403 || traversal.status === 404);
+
+    // /api/models 获取可用模型列表（模拟 OpenAI /v1/models 端点）
+    const { createServer } = await import('node:http');
+    const mockUpstream = createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'deepseek-reasoner' }, { id: 'deepseek-chat' }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end('{}');
+    });
+    await new Promise((r) => mockUpstream.listen(0, '127.0.0.1', r));
+    try {
+      const mPort = mockUpstream.address().port;
+      const modelsRes = await fetch(`${base}/api/models?baseUrl=${encodeURIComponent(`http://127.0.0.1:${mPort}`)}`, {
+        headers: { 'X-DeepSeek-Key': 'sk-test' },
+      }).then((r) => r.json());
+      assert.deepEqual(modelsRes.models, ['deepseek-chat', 'deepseek-reasoner']);
+    } finally {
+      mockUpstream.close();
+    }
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true });

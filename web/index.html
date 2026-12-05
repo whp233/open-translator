@@ -348,7 +348,14 @@
         <input id="apiKeyInput" type="password" placeholder="sk-…（服务端 .env 已配置时可留空）" />
       </label>
       <label class="field">API Base URL <input id="baseUrlInput" type="text" value="https://api.deepseek.com" /></label>
-      <label class="field">翻校对话模型 <input id="chatModelInput" type="text" value="deepseek-chat" /></label>
+      <div class="field">
+        <span>翻校对话模型</span>
+        <div class="dlg-row">
+          <input id="chatModelInput" type="text" value="deepseek-chat" style="flex:1" />
+          <button id="fetchModelsBtn" type="button">获取模型</button>
+        </div>
+        <select id="modelSelect" class="hidden" aria-label="可用模型列表"></select>
+      </div>
       <div id="envKeyHint" class="hint-box"></div>
 
       <h3>本地视觉节点 (CTD + LaMa)</h3>

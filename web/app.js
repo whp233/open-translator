@@ -126,6 +126,8 @@ const els = {
   apiKeyInput: document.getElementById('apiKeyInput'),
   baseUrlInput: document.getElementById('baseUrlInput'),
   chatModelInput: document.getElementById('chatModelInput'),
+  fetchModelsBtn: document.getElementById('fetchModelsBtn'),
+  modelSelect: document.getElementById('modelSelect'),
   workerUrlInput: document.getElementById('workerUrlInput'),
   testWorkerBtn: document.getElementById('testWorkerBtn'),
   workerStatusBox: document.getElementById('workerStatusBox'),
@@ -1437,6 +1439,40 @@ function bindEvents() {
 
   els.settingsBtn.addEventListener('click', () => els.settingsDialog.showModal());
   els.closeSettingsBtn.addEventListener('click', () => els.settingsDialog.close());
+  els.fetchModelsBtn.addEventListener('click', async () => {
+    const baseUrl = els.baseUrlInput.value.trim() || 'https://api.deepseek.com';
+    const customKey = els.apiKeyInput.value.trim();
+    els.fetchModelsBtn.disabled = true;
+    const prevLabel = els.fetchModelsBtn.textContent;
+    els.fetchModelsBtn.textContent = '获取中…';
+    try {
+      const headers = customKey ? { 'X-DeepSeek-Key': customKey } : {};
+      const res = await api(`/api/models?baseUrl=${encodeURIComponent(baseUrl)}`, { headers });
+      const models = res.models || [];
+      if (!models.length) {
+        showToast('接口未返回可用模型', 'error');
+        return;
+      }
+      const cur = els.chatModelInput.value.trim();
+      els.modelSelect.innerHTML = models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+      if (models.includes(cur)) {
+        els.modelSelect.value = cur;
+      } else {
+        els.modelSelect.selectedIndex = 0;
+        els.chatModelInput.value = models[0];
+      }
+      els.modelSelect.classList.remove('hidden');
+      showToast(`已获取 ${models.length} 个模型`, 'success');
+    } catch (err) {
+      showToast(`获取模型失败: ${err.message}`, 'error');
+    } finally {
+      els.fetchModelsBtn.disabled = false;
+      els.fetchModelsBtn.textContent = prevLabel;
+    }
+  });
+  els.modelSelect.addEventListener('change', () => {
+    if (els.modelSelect.value) els.chatModelInput.value = els.modelSelect.value;
+  });
   els.saveSettingsBtn.addEventListener('click', () => {
     state.settings = {
       ...state.settings,
