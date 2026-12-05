@@ -1,5 +1,6 @@
 .env
 projects/
+gallery-test/
 node_modules/
 *.log
 .DS_Store
