@@ -4,8 +4,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeOcr } from './ocr/provider.js';
-import { guessMimeType } from './ocr/deepseek-ocr.js';
+import { guessMimeType, runDeepSeekOcr } from './ocr/deepseek-ocr.js';
+import { parseCollageOcrText } from './ocr/collage.js';
 import { translateMangaBoxes } from './translate/deepseek-chat.js';
+import { checkWorkerHealth, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
 import { ProjectStore } from './storage/project-store.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -81,10 +83,80 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
           hasEnvKey: Boolean(process.env.DEEPSEEK_API_KEY),
           defaultBaseUrl: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
           defaultChatModel: process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat',
+          defaultWorkerUrl: process.env.WORKER_URL || 'http://127.0.0.1:8765',
         });
       }
 
-      // 2. 工程列表 / 创建
+      // 2. 手机视觉算力节点代理：健康检查 / CTD 检测 / LaMa 局部修补
+      if (method === 'GET' && path === '/api/worker/health') {
+        const workerUrl = url.searchParams.get('url') || process.env.WORKER_URL || 'http://127.0.0.1:8765';
+        const info = await checkWorkerHealth(workerUrl);
+        return sendJson(res, 200, info);
+      }
+
+      if (method === 'POST' && path === '/api/worker/detect') {
+        const body = await readJsonBody(req);
+        const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
+        const project = await store.getProject(body.projectId);
+        const page = project.pages.find((p) => p.id === body.pageId);
+        if (!page) return sendJson(res, 404, { error: '页面不存在' });
+
+        const imgBuf = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
+        const mime = guessMimeType(page.rawFile);
+        const imageBase64 = `data:${mime};base64,${imgBuf.toString('base64')}`;
+
+        const detected = await detectWithWorker({
+          workerUrl,
+          imageBase64,
+          confThreshold: body.confThreshold ?? 0.4,
+          maskDilate: body.maskDilate ?? 5,
+          denoiseScreentone: body.denoiseScreentone ?? true,
+        });
+
+        if (detected.maskDataUrl) {
+          const savedMask = await store.saveLayerPng(body.projectId, page.id, 'mask', detected.maskDataUrl);
+          page.maskFile = savedMask.maskFile;
+        }
+        page.boxes = detected.boxes || [];
+        await store.saveProject(project);
+        return sendJson(res, 200, { ...detected, page });
+      }
+
+      if (method === 'POST' && path === '/api/worker/inpaint') {
+        const body = await readJsonBody(req);
+        const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
+        const project = await store.getProject(body.projectId);
+        const page = project.pages.find((p) => p.id === body.pageId);
+        if (!page) return sendJson(res, 404, { error: '页面不存在' });
+
+        const imgBuf = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
+        const mime = guessMimeType(page.rawFile);
+        const imageBase64 = `data:${mime};base64,${imgBuf.toString('base64')}`;
+
+        let maskBase64 = '';
+        if (page.maskFile) {
+          try {
+            const maskBuf = await store.readProjectFile(body.projectId, 'mask', page.maskFile);
+            maskBase64 = `data:image/png;base64,${maskBuf.toString('base64')}`;
+          } catch {
+            maskBase64 = '';
+          }
+        }
+
+        const result = await inpaintWithWorker({
+          workerUrl,
+          imageBase64,
+          maskBase64,
+          boxes: body.boxes || page.boxes || [],
+          padPx: body.padPx ?? 96,
+          dilatePx: body.dilatePx ?? 4,
+        });
+
+        const savedAuto = await store.saveLayerPng(body.projectId, page.id, 'auto', result.inpaintDataUrl);
+        return sendJson(res, 200, { ...result, autoInpaintFile: savedAuto.autoInpaintFile });
+      }
+
+      // 3. 工程列表 / 创建
       if (method === 'GET' && path === '/api/projects') {
         const projects = await store.listProjects();
         return sendJson(res, 200, { projects });
@@ -95,7 +167,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         return sendJson(res, 201, { project });
       }
 
-      // 3. 单个工程读取与保存
+      // 4. 单个工程读取与保存
       const projMatch = path.match(/^\/api\/projects\/([^/]+)$/);
       if (projMatch) {
         const projectId = decodeURIComponent(projMatch[1]);
@@ -110,7 +182,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         }
       }
 
-      // 4. 上传页面图源
+      // 5. 上传页面图源
       const pagesMatch = path.match(/^\/api\/projects\/([^/]+)\/pages$/);
       if (pagesMatch && method === 'POST') {
         const projectId = decodeURIComponent(pagesMatch[1]);
@@ -119,18 +191,19 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         return sendJson(res, 201, { page });
       }
 
-      // 5. 保存非破坏性涂白修补层 PNG
-      const paintMatch = path.match(/^\/api\/projects\/([^/]+)\/pages\/([^/]+)\/paint$/);
-      if (paintMatch && method === 'PUT') {
-        const projectId = decodeURIComponent(paintMatch[1]);
-        const pageId = decodeURIComponent(paintMatch[2]);
+      // 6. 保存图层 PNG（manual paint / auto inpaint / mask）
+      const layerMatch = path.match(/^\/api\/projects\/([^/]+)\/pages\/([^/]+)\/(paint|auto-inpaint|mask)$/);
+      if (layerMatch && method === 'PUT') {
+        const projectId = decodeURIComponent(layerMatch[1]);
+        const pageId = decodeURIComponent(layerMatch[2]);
+        const layerType = layerMatch[3] === 'auto-inpaint' ? 'auto' : layerMatch[3];
         const body = await readJsonBody(req);
-        const result = await store.savePaintLayer(projectId, pageId, body.dataUrl);
+        const result = await store.saveLayerPng(projectId, pageId, layerType, body.dataUrl);
         return sendJson(res, 200, result);
       }
 
-      // 6. 访问工程内图片文件
-      const fileMatch = path.match(/^\/api\/projects\/([^/]+)\/files\/(raw|paint)\/([^/]+)$/);
+      // 7. 访问工程内图片文件
+      const fileMatch = path.match(/^\/api\/projects\/([^/]+)\/files\/(raw|auto|paint|mask)\/([^/]+)$/);
       if (fileMatch && method === 'GET') {
         const projectId = decodeURIComponent(fileMatch[1]);
         const folder = fileMatch[2];
@@ -143,7 +216,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         return res.end(buf);
       }
 
-      // 7. 云端 OCR 接口代理
+      // 8. 整页云端 OCR（保留兼容）
       if (method === 'POST' && path === '/api/ocr') {
         const body = await readJsonBody(req);
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
@@ -169,7 +242,32 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         return sendJson(res, 200, { ...ocrResult, page });
       }
 
-      // 8. 整页带上下文与术语表 AI 初翻
+      // 9. 编号气泡拼图 OCR（根治整页单框退化与复读循环）
+      if (method === 'POST' && path === '/api/ocr-collage') {
+        const body = await readJsonBody(req);
+        const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
+        const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
+        const match = String(body.collageDataUrl || '').match(/^data:image\/png;base64,(.+)$/);
+        if (!match) return sendJson(res, 400, { error: '拼图必须为 PNG Data URL' });
+
+        const buffer = Buffer.from(match[1], 'base64');
+        const ocrRes = await runDeepSeekOcr({
+          buffer,
+          filename: 'bubbles_collage.png',
+          apiKey,
+          baseUrl,
+          purpose: 'text_recognition',
+        });
+
+        const mapped = parseCollageOcrText(ocrRes.rawText, body.boxIds || []);
+        return sendJson(res, 200, {
+          rawText: ocrRes.rawText,
+          items: mapped,
+          usage: ocrRes.usage,
+        });
+      }
+
+      // 10. 整页带上下文与术语表 AI 初翻
       if (method === 'POST' && path === '/api/translate') {
         const body = await readJsonBody(req);
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
@@ -186,7 +284,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         return sendJson(res, 200, result);
       }
 
-      // 9. 静态前端资源
+      // 11. 静态前端资源
       if (method === 'GET') {
         const relPath = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
         const fullPath = resolve(WEB_DIR, relPath);

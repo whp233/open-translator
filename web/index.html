@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Open Translator — 汉化组工作台</title>
+  <title>Open Translator — 汉化组混合工作台</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -20,10 +20,11 @@
         导入图源
         <input id="imageUploadInput" type="file" accept="image/*" multiple hidden />
       </label>
-      <button id="runOcrBtn" class="btn-primary">1. 云端 OCR 识别</button>
-      <button id="autoFillBtn" class="btn-secondary" title="按气泡边缘采样自动涂白">2. 一键涂白</button>
-      <button id="translatePageBtn" class="btn-primary">3. AI 整页初翻</button>
-      <button id="exportPngBtn" class="btn-accent">4. 导出成品 PNG</button>
+      <button id="detectWorkerBtn" class="btn-primary" title="调用手机 Termux CTD 切气泡并生成像素文字掩码">1. 手机切框 (CTD)</button>
+      <button id="collageOcrBtn" class="btn-primary" title="将气泡裁切拼成白底编号拼图发云端 OCR，彻底防复读">2. 拼图 OCR</button>
+      <button id="inpaintWorkerBtn" class="btn-secondary" title="调用手机分级修图：纯白气泡无损填白 + 复杂网点局部 LaMa">3. 手机修图 (LaMa)</button>
+      <button id="translatePageBtn" class="btn-primary">4. AI 初翻</button>
+      <button id="exportPngBtn" class="btn-accent">5. 导出 PNG</button>
     </div>
   </header>
 
@@ -36,21 +37,27 @@
           <button class="tool-btn active" data-tool="select">选框 / 移动</button>
           <button class="tool-btn" data-tool="draw">手动画框</button>
           <button class="tool-btn" data-tool="brush">涂白笔刷</button>
-          <button class="tool-btn" data-tool="eraser">修补橡皮</button>
+          <button class="tool-btn" data-tool="clone" title="仿制图章：Alt+点击或点下方按钮吸取网点，再刷涂修补">仿制图章</button>
+          <button class="tool-btn" data-tool="eraser">擦精修层</button>
+          <button class="tool-btn" data-tool="erase_auto" title="擦除 AI 修图层的局部失误，露出原图">擦 AI 修图</button>
         </div>
         <div class="brush-controls">
-          <label>笔刷大小 <span id="brushSizeVal">24</span>px
+          <button id="pickCloneBtn" class="btn-secondary" style="font-size:12px;">设定图章取样点（触控用）</button>
+          <label>笔刷 / 图章大小 <span id="brushSizeVal">24</span>px
             <input id="brushSizeInput" type="range" min="6" max="80" value="24" />
           </label>
-          <label class="color-row">涂白颜色
+          <label class="color-row">笔刷颜色
             <input id="brushColorInput" type="color" value="#ffffff" />
           </label>
+          <button id="autoFillBtn" class="btn-ghost" style="font-size:12px;text-align:left;padding:4px 6px;">↳ 无手机时：纯白气泡快捷填涂</button>
         </div>
       </section>
 
       <section class="panel-section">
-        <div class="section-title">图层显隐</div>
-        <label class="check-row"><input type="checkbox" id="togglePaint" checked /> 涂白修补层</label>
+        <div class="section-title">非破坏性图层显隐</div>
+        <label class="check-row"><input type="checkbox" id="toggleAuto" checked /> AI 修补层 (LaMa)</label>
+        <label class="check-row"><input type="checkbox" id="togglePaint" checked /> 人工精修层 (笔刷/图章)</label>
+        <label class="check-row"><input type="checkbox" id="toggleMask" /> 文字像素掩码 (Mask)</label>
         <label class="check-row"><input type="checkbox" id="toggleTypeset" checked /> 嵌字预览层</label>
         <label class="check-row"><input type="checkbox" id="toggleBoxes" checked /> 气泡框与序号</label>
       </section>
@@ -74,8 +81,8 @@
       </div>
       <div id="canvasViewport" class="canvas-viewport">
         <div id="emptyHint" class="empty-hint">
-          <p>点击左上角 <strong>「导入图源」</strong> 拖入漫画页面即可开始</p>
-          <p class="sub">先到右侧「设置」填入 DeepSeek API Key（或在 .env 中配置）</p>
+          <p>点击左上角 <strong>「导入图源」</strong> 导入漫画页</p>
+          <p class="sub">推荐流程：1. 手机切框(CTD) → 2. 拼图 OCR → 3. 手机修图(LaMa) → 4. 翻校嵌字</p>
         </div>
         <div id="canvasStack" class="canvas-stack hidden">
           <canvas id="mainCanvas"></canvas>
@@ -88,13 +95,14 @@
       <nav class="tabs">
         <button class="tab-btn active" data-tab="translate">翻校与嵌字</button>
         <button class="tab-btn" data-tab="glossary">术语表</button>
-        <button class="tab-btn" data-tab="settings">设置 / 调试</button>
+        <button class="tab-btn" data-tab="settings">设置 / 手机节点</button>
       </nav>
 
       <!-- Tab 1: 翻校 -->
       <div class="tab-pane active" id="tab-translate">
         <div class="pane-toolbar">
           <button id="sortBoxesBtn" class="btn-ghost">按日漫重排号</button>
+          <button id="autoFitFontsBtn" class="btn-ghost">自动适框字号</button>
           <button id="saveProjectBtn" class="btn-secondary">保存工程</button>
         </div>
         <div id="boxList" class="box-list"></div>
@@ -103,30 +111,35 @@
       <!-- Tab 2: 术语表 -->
       <div class="tab-pane" id="tab-glossary">
         <div class="glossary-form">
-          <input id="glossSource" placeholder="原词（如：先輩 / くん）" />
-          <input id="glossTarget" placeholder="译名（如：学长）" />
+          <input id="glossSource" placeholder="原词（如：先輩 / フレン）" />
+          <input id="glossTarget" placeholder="译名（如：学长 / 芙莲）" />
           <input id="glossNote" placeholder="语气/人设备注（可选）" />
           <button id="addGlossBtn" class="btn-primary">添加术语</button>
         </div>
         <label class="field-label">本话补充翻译风格（可选）
-          <textarea id="stylePromptInput" rows="3" placeholder="例：保持轻松吐槽口吻，角色A对角色B使用敬语"></textarea>
+          <textarea id="stylePromptInput" rows="3" placeholder="例：保持轻松口语节奏，保留角色口癖"></textarea>
         </label>
         <ul id="glossaryList" class="glossary-list"></ul>
       </div>
 
-      <!-- Tab 3: 设置与调试 -->
+      <!-- Tab 3: 设置与手机节点 -->
       <div class="tab-pane" id="tab-settings">
+        <div class="section-title">手机 Termux 视觉算力节点</div>
+        <label class="field-label">Worker 地址（USB adb forward 默认 127.0.0.1:8765）
+          <input id="workerUrlInput" type="text" value="http://127.0.0.1:8765" />
+        </label>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="testWorkerBtn" class="btn-secondary">测试手机节点</button>
+          <button id="fullPageOcrBtn" class="btn-ghost" title="无手机节点时的整页云端 OCR 兜底">兜底：整页云端 OCR</button>
+        </div>
+        <div id="workerStatusBox" class="hint-box">尚未检测手机节点状态</div>
+
+        <div class="section-title" style="margin-top:8px;">云端 API 配置</div>
         <label class="field-label">DeepSeek API Key（仅存本地浏览器）
           <input id="apiKeyInput" type="password" placeholder="sk-...（若 .env 已配置可留空）" />
         </label>
         <label class="field-label">API Base URL
           <input id="baseUrlInput" type="text" value="https://api.deepseek.com" />
-        </label>
-        <label class="field-label">OCR 识别模式（purpose）
-          <select id="ocrPurposeSelect">
-            <option value="rich_layout_recognition" selected>rich_layout_recognition（带坐标框，漫翻推荐）</option>
-            <option value="text_recognition">text_recognition（纯文字，不返回坐标框）</option>
-          </select>
         </label>
         <label class="field-label">翻校对话模型
           <input id="chatModelInput" type="text" value="deepseek-chat" />
@@ -134,7 +147,7 @@
         <button id="saveSettingsBtn" class="btn-primary">保存设置</button>
         <div id="envKeyHint" class="hint-box"></div>
 
-        <div class="section-title" style="margin-top:16px;">当前页 OCR 原始输出（用于调试切框）</div>
+        <div class="section-title" style="margin-top:12px;">最近一次 OCR 原始输出</div>
         <pre id="rawOcrOutput" class="raw-pre">（尚未执行 OCR）</pre>
       </div>
     </aside>

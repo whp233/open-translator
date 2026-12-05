@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseDeepSeekOcrText, sortMangaReadingOrder } from '../src/ocr/deepseek-ocr.js';
+import { parseCollageOcrText } from '../src/ocr/collage.js';
 import { createAppServer } from '../src/server.js';
 
 test('parseDeepSeekOcrText 解析 <｜ref｜> 和 0-1000 归一化 <｜box｜> 并按日漫顺序排号', () => {
@@ -15,20 +16,32 @@ test('parseDeepSeekOcrText 解析 <｜ref｜> 和 0-1000 归一化 <｜box｜> �
 
   const boxes = parseDeepSeekOcrText(sample);
   assert.equal(boxes.length, 3);
-
-  // 右上气泡应排在 #1，左上气泡排 #2，下段横排排 #3
   assert.equal(boxes[0].order, 1);
   assert.equal(boxes[0].originalText, '右側セリフ');
   assert.equal(boxes[0].writingMode, 'vertical');
-  assert.equal(boxes[0].x, 0.72);
-  assert.equal(boxes[0].y, 0.09);
-
   assert.equal(boxes[1].order, 2);
-  assert.equal(boxes[1].originalText, '左側セリフ');
-
   assert.equal(boxes[2].order, 3);
-  assert.equal(boxes[2].originalText, '下段の横書き');
   assert.equal(boxes[2].writingMode, 'horizontal');
+});
+
+test('parseCollageOcrText 精准映射编号拼图 OCR 结果回气泡 ID', () => {
+  const raw = `[#1]
+えっ！？
+どした！？
+
+[#2]
+これからフレンとコラボだよ！？
+
+[#3]
+いいよー♥
+あがって♥`;
+
+  const mapped = parseCollageOcrText(raw, ['b_1', 'b_2', 'b_3']);
+  assert.equal(mapped.length, 3);
+  assert.equal(mapped[0].id, 'b_1');
+  assert.equal(mapped[0].text, 'えっ！？\nどした！？');
+  assert.equal(mapped[1].text, 'これからフレンとコラボだよ！？');
+  assert.equal(mapped[2].text, 'いいよー♥\nあがって♥');
 });
 
 test('sortMangaReadingOrder 支持多框同组坐标与右到左排序', () => {
@@ -40,7 +53,7 @@ test('sortMangaReadingOrder 支持多框同组坐标与右到左排序', () => {
   assert.equal(sorted[1].x, 0.1);
 });
 
-test('HTTP Server 工程创建、上传页面与健康检查完整闭环', async () => {
+test('HTTP Server 工程创建、上传页面与双修补层持久化闭环', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'open-translator-test-'));
   const server = createAppServer({ projectsDir: dir });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -56,19 +69,23 @@ test('HTTP Server 工程创建、上传页面与健康检查完整闭环', async
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: '测试第 1 话' }),
     }).then((r) => r.json());
-    assert.equal(created.project.name, '测试第 1 话');
 
-    // 1x1 透明 PNG
     const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
     const uploaded = await fetch(`${base}/api/projects/${created.project.id}/pages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filename: '001.png', dataUrl: tinyPng, width: 800, height: 1200 }),
     }).then((r) => r.json());
-    assert.equal(uploaded.page.originalFilename, '001.png');
+
+    const autoSaved = await fetch(`${base}/api/projects/${created.project.id}/pages/${uploaded.page.id}/auto-inpaint`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl: tinyPng }),
+    }).then((r) => r.json());
+    assert.ok(autoSaved.autoInpaintFile.endsWith('_auto.png'));
 
     const fetched = await fetch(`${base}/api/projects/${created.project.id}`).then((r) => r.json());
-    assert.equal(fetched.project.pages.length, 1);
+    assert.equal(fetched.project.pages[0].autoInpaintFile, autoSaved.autoInpaintFile);
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true });

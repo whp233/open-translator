@@ -1,6 +1,6 @@
 {
   "name": "open-translator",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "轻量级云端优先的漫画与本子汉化工作流工具（Node 18+/24 零依赖 + 原生 Canvas 分层前端）",
   "type": "module",
   "scripts": {

@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""
+Open Translator — 手机 Termux 本地视觉算力节点 (CTD 检测 + 局部 LaMa 修图)
+仅依赖 Python 标准库 + numpy + Pillow + opencv-python + onnxruntime（可选）。
+在手机 Termux 运行后，电脑可通过 USB `adb forward tcp:8765 tcp:8765` 直连。
+"""
+
+import base64
+import io
+import json
+import os
+import platform
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image
+
+try:
+    import onnxruntime as ort
+except ImportError:
+    ort = None
+
+ROOT_DIR = Path(__file__).resolve().parent
+MODELS_DIR = Path(os.environ.get("OT_MODELS_DIR", ROOT_DIR / "models"))
+CTD_MODEL_PATH = MODELS_DIR / "comictextdetector.pt.onnx"
+LAMA_CANDIDATES = [
+    MODELS_DIR / "lama_large_512px.onnx",
+    MODELS_DIR / "lama_fp32.onnx",
+    MODELS_DIR / "lama.onnx",
+]
+
+
+class VisionEngine:
+    def __init__(self):
+        self.ctd_sess = None
+        self.lama_sess = None
+        self.lama_path = None
+        self._load_models()
+
+    def _make_session(self, path: Path):
+        if ort is None or not path.exists():
+            return None
+        opts = ort.SessionOptions()
+        cpu_count = os.cpu_count() or 4
+        opts.intra_op_num_threads = max(1, min(cpu_count, 6))
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        providers = ["CPUExecutionProvider"]
+        return ort.InferenceSession(str(path), sess_options=opts, providers=providers)
+
+    def _load_models(self):
+        if CTD_MODEL_PATH.exists():
+            try:
+                self.ctd_sess = self._make_session(CTD_MODEL_PATH)
+                print(f"[Worker] 已加载 CTD 模型: {CTD_MODEL_PATH.name}")
+            except Exception as e:
+                print(f"[Worker] CTD 加载失败: {e}")
+
+        for cand in LAMA_CANDIDATES:
+            if cand.exists():
+                try:
+                    self.lama_sess = self._make_session(cand)
+                    self.lama_path = cand
+                    print(f"[Worker] 已加载 LaMa 修图模型: {cand.name}")
+                    break
+                except Exception as e:
+                    print(f"[Worker] LaMa ({cand.name}) 加载失败: {e}")
+
+    def health(self):
+        return {
+            "ok": True,
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+            "onnxruntime": ort.__version__ if ort else None,
+            "models": {
+                "ctd": self.ctd_sess is not None,
+                "lama": self.lama_sess is not None,
+                "lamaFile": self.lama_path.name if self.lama_path else None,
+            },
+            "modelsDir": str(MODELS_DIR),
+        }
+
+    # -------------------- 1. 文字检测与像素级掩码 --------------------
+    def detect(self, img_rgb: np.ndarray, conf_thresh=0.4, mask_dilate=5, denoise_screentone=True):
+        t0 = time.time()
+        h, w = img_rgb.shape[:2]
+        work_rgb = cv2.medianBlur(img_rgb, 3) if denoise_screentone else img_rgb
+
+        if self.ctd_sess is not None:
+            boxes, mask = self._detect_ctd_onnx(work_rgb, conf_thresh=conf_thresh)
+            engine = "ctd_onnx"
+        else:
+            boxes, mask = self._detect_fallback_opencv(work_rgb)
+            engine = "fallback_opencv"
+
+        if mask_dilate > 0 and mask.max() > 0:
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (mask_dilate * 2 + 1, mask_dilate * 2 + 1))
+            mask = cv2.dilate(mask, k, iterations=1)
+
+        boxes = sort_manga_boxes(boxes, w, h)
+        elapsed_ms = int((time.time() - t0) * 1000)
+        return {
+            "engine": engine,
+            "elapsedMs": elapsed_ms,
+            "width": w,
+            "height": h,
+            "boxes": boxes,
+            "maskDataUrl": encode_mask_png_data_url(mask),
+        }
+
+    def _detect_ctd_onnx(self, img_rgb: np.ndarray, conf_thresh=0.4, input_size=1024):
+        h, w = img_rgb.shape[:2]
+        scale = min(input_size / w, input_size / h)
+        new_w, new_h = int(round(w * scale)), int(round(h * scale))
+        resized = cv2.resize(img_rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+        canvas = np.full((input_size, input_size, 3), 114, dtype=np.uint8)
+        canvas[:new_h, :new_w] = resized
+
+        blob = canvas.astype(np.float32) / 255.0
+        blob = np.transpose(blob, (2, 0, 1))[None, ...]
+
+        input_name = self.ctd_sess.get_inputs()[0].name
+        outputs = self.ctd_sess.run(None, {input_name: blob})
+
+        # CTD ONNX 常见三输出: blk (1, N, 7), mask (1, 1, 1024, 1024), lines (1, 2, 1024, 1024)
+        blk_out = None
+        mask_out = None
+        for out in outputs:
+            if out.ndim == 3 and out.shape[-1] >= 6:
+                blk_out = out[0]
+            elif out.ndim == 4 and out.shape[1] == 1:
+                mask_out = out[0, 0]
+
+        # 解析像素级文字掩码并还原到原图尺寸
+        if mask_out is not None:
+            valid_mask = mask_out[:new_h, :new_w]
+            if valid_mask.max() <= 1.0:
+                mask_u8 = (valid_mask > 0.35).astype(np.uint8) * 255
+            else:
+                mask_u8 = (valid_mask > 90).astype(np.uint8) * 255
+            full_mask = cv2.resize(mask_u8, (w, h), interpolation=cv2.INTER_LINEAR)
+            full_mask = (full_mask > 127).astype(np.uint8) * 255
+        else:
+            full_mask = np.zeros((h, w), dtype=np.uint8)
+
+        # 解析 YOLO 气泡/文本块框
+        raw_boxes = []
+        raw_scores = []
+        if blk_out is not None:
+            for row in blk_out:
+                cx, cy, bw, bh, obj_conf = row[0], row[1], row[2], row[3], row[4]
+                cls_conf = float(np.max(row[5:])) if len(row) > 5 else 1.0
+                score = float(obj_conf * cls_conf)
+                if score < conf_thresh:
+                    continue
+                x1 = max(0.0, (cx - bw / 2.0) / scale)
+                y1 = max(0.0, (cy - bh / 2.0) / scale)
+                x2 = min(float(w), (cx + bw / 2.0) / scale)
+                y2 = min(float(h), (cy + bh / 2.0) / scale)
+                if x2 - x1 < 8 or y2 - y1 < 8:
+                    continue
+                raw_boxes.append([x1, y1, x2 - x1, y2 - y1])
+                raw_scores.append(score)
+
+        boxes = []
+        if raw_boxes:
+            keep = cv2.dnn.NMSBoxes(raw_boxes, raw_scores, conf_thresh, 0.45)
+            if len(keep) > 0:
+                for idx in np.array(keep).flatten():
+                    x, y, bw, bh = raw_boxes[idx]
+                    boxes.append({
+                        "x": round(x / w, 4),
+                        "y": round(y / h, 4),
+                        "w": round(bw / w, 4),
+                        "h": round(bh / h, 4),
+                        "confidence": round(raw_scores[idx], 3),
+                    })
+        return boxes, full_mask
+
+    def _detect_fallback_opencv(self, img_rgb: np.ndarray):
+        """未下载 ONNX 模型时的轻量 OpenCV 兜底检测（用于验证手机联通性）"""
+        h, w = img_rgb.shape[:2]
+        gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
+        _, white = cv2.threshold(gray, 235, 255, cv2.THRESH_BINARY)
+        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=4)
+
+        boxes = []
+        mask = np.zeros((h, w), dtype=np.uint8)
+        min_area = (w * h) * 0.004
+        max_area = (w * h) * 0.25
+
+        for i in range(1, num_labels):
+            x, y, bw, bh, area = stats[i]
+            if area < min_area or area > max_area:
+                continue
+            if bw < 32 or bh < 32 or bw > w * 0.7 or bh > h * 0.7:
+                continue
+            roi_gray = gray[y:y + bh, x:x + bw]
+            roi_comp = (labels[y:y + bh, x:x + bw] == i)
+            # 检测亮区内部是否包含高对比度暗色笔画（文字特征）
+            dark_pixels = (roi_gray < 110)
+            dark_ratio = float(np.count_nonzero(dark_pixels)) / float(bw * bh)
+            if 0.03 < dark_ratio < 0.45:
+                pad_x = int(bw * 0.04)
+                pad_y = int(bh * 0.04)
+                bx = max(0, x + pad_x)
+                by = max(0, y + pad_y)
+                bw2 = max(16, bw - pad_x * 2)
+                bh2 = max(16, bh - pad_y * 2)
+                boxes.append({
+                    "x": round(bx / w, 4),
+                    "y": round(by / h, 4),
+                    "w": round(bw2 / w, 4),
+                    "h": round(bh2 / h, 4),
+                    "confidence": 0.5,
+                })
+                # 提取内部文字像素作为兜底 Mask
+                ink = np.logical_and(dark_pixels, cv2.dilate(roi_comp.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)
+                mask[y:y + bh, x:x + bw][ink] = 255
+
+        return boxes, mask
+
+    # -------------------- 2. 分级局部背景修补 --------------------
+    def inpaint(self, img_rgb: np.ndarray, mask_u8: np.ndarray, boxes: list, pad_px=96, dilate_px=4):
+        t0 = time.time()
+        h, w = img_rgb.shape[:2]
+
+        # 构造全图透明修补层 RGBA，只写入被修补的像素，完全非破坏性
+        repair_rgba = np.zeros((h, w, 4), dtype=np.uint8)
+        solid_filled = 0
+        lama_inpainted = 0
+        fallback_inpainted = 0
+
+        if mask_u8 is None or mask_u8.shape[:2] != (h, w):
+            mask_u8 = np.zeros((h, w), dtype=np.uint8)
+
+        # 若未提供像素级掩码，则根据 boxes 内部高对比度笔画自动提取掩码
+        if mask_u8.max() == 0 and boxes:
+            gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
+            for b in boxes:
+                x1 = max(0, int(round(b["x"] * w)))
+                y1 = max(0, int(round(b["y"] * h)))
+                x2 = min(w, int(round((b["x"] + b["w"]) * w)))
+                y2 = min(h, int(round((b["y"] + b["h"]) * h)))
+                if x2 - x1 < 4 or y2 - y1 < 4:
+                    continue
+                roi = gray[y1:y2, x1:x2]
+                # 只标记暗色墨水像素，避免整块抹平背景
+                ink = (roi < 140).astype(np.uint8) * 255
+                mask_u8[y1:y2, x1:x2] = np.maximum(mask_u8[y1:y2, x1:x2], ink)
+
+        if dilate_px > 0 and mask_u8.max() > 0:
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dilate_px * 2 + 1, dilate_px * 2 + 1))
+            work_mask = cv2.dilate(mask_u8, k, iterations=1)
+        else:
+            work_mask = mask_u8.copy()
+
+        regions = boxes if boxes else [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}]
+
+        for b in regions:
+            bx1 = max(0, int(round(b["x"] * w)))
+            by1 = max(0, int(round(b["y"] * h)))
+            bx2 = min(w, int(round((b["x"] + b["w"]) * w)))
+            by2 = min(h, int(round((b["y"] + b["h"]) * h)))
+            if bx2 - bx1 < 4 or by2 - by1 < 4:
+                continue
+
+            box_mask = work_mask[by1:by2, bx1:bx2]
+            if box_mask.max() == 0:
+                continue
+
+            # 评估文字外圈 6px 环带背景方差：低方差说明是纯白/纯色普通气泡
+            ring_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+            ring = cv2.subtract(cv2.dilate(box_mask, ring_k, iterations=1), box_mask) > 0
+            box_rgb = img_rgb[by1:by2, bx1:bx2]
+            ring_pixels = box_rgb[ring]
+
+            if len(ring_pixels) > 20 and float(np.std(ring_pixels)) < 14.0:
+                fill_color = np.median(ring_pixels, axis=0).astype(np.uint8)
+                target = box_mask > 127
+                repair_rgba[by1:by2, bx1:bx2, :3][target] = fill_color
+                repair_rgba[by1:by2, bx1:bx2, 3][target] = 255
+                solid_filled += 1
+                continue
+
+            # 复杂背景（渐变/网点纸/压人物拟声词）：外扩 pad_px 局部裁切送 LaMa
+            cx1 = max(0, bx1 - pad_px)
+            cy1 = max(0, by1 - pad_px)
+            cx2 = min(w, bx2 + pad_px)
+            cy2 = min(h, by2 + pad_px)
+
+            crop_rgb = img_rgb[cy1:cy2, cx1:cx2]
+            crop_mask = np.zeros((cy2 - cy1, cx2 - cx1), dtype=np.uint8)
+            crop_mask[by1 - cy1:by2 - cy1, bx1 - cx1:bx2 - cx1] = box_mask
+
+            if self.lama_sess is not None:
+                repaired_crop = self._inpaint_lama_onnx(crop_rgb, crop_mask)
+                lama_inpainted += 1
+            else:
+                repaired_crop = cv2.inpaint(crop_rgb, crop_mask, 5, cv2.INPAINT_TELEA)
+                fallback_inpainted += 1
+
+            target = crop_mask > 127
+            repair_rgba[cy1:cy2, cx1:cx2, :3][target] = repaired_crop[target]
+            repair_rgba[cy1:cy2, cx1:cx2, 3][target] = 255
+
+        elapsed_ms = int((time.time() - t0) * 1000)
+        return {
+            "inpaintDataUrl": encode_rgba_png_data_url(repair_rgba),
+            "stats": {
+                "solidFilled": solid_filled,
+                "lamaInpainted": lama_inpainted,
+                "fallbackInpainted": fallback_inpainted,
+                "elapsedMs": elapsed_ms,
+            },
+        }
+
+    def _inpaint_lama_onnx(self, crop_rgb: np.ndarray, crop_mask: np.ndarray, size=512):
+        ch, cw = crop_rgb.shape[:2]
+        img_res = cv2.resize(crop_rgb, (size, size), interpolation=cv2.INTER_AREA)
+        mask_res = cv2.resize(crop_mask, (size, size), interpolation=cv2.INTER_NEAREST)
+
+        img_tensor = np.transpose(img_res.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
+        mask_tensor = (mask_res.astype(np.float32) > 127).astype(np.float32)[None, None, ...]
+
+        inputs = self.lama_sess.get_inputs()
+        feed = {inputs[0].name: img_tensor, inputs[1].name: mask_tensor}
+        out = self.lama_sess.run(None, feed)[0][0]
+        out = np.transpose(out, (1, 2, 0))
+        if out.max() <= 1.5:
+            out = np.clip(out * 255.0, 0, 255).astype(np.uint8)
+        else:
+            out = np.clip(out, 0, 255).astype(np.uint8)
+        return cv2.resize(out, (cw, ch), interpolation=cv2.INTER_CUBIC)
+
+
+def sort_manga_boxes(boxes, img_w, img_h):
+    def key_fn(b):
+        band = int((b["y"] + b["h"] * 0.35) / 0.22)
+        return (band, -(b["x"] + b["w"]), b["y"])
+
+    ordered = sorted(boxes, key=key_fn)
+    result = []
+    for idx, b in enumerate(ordered, start=1):
+        real_w = b["w"] * img_w
+        real_h = b["h"] * img_h
+        result.append({
+            "id": f"b_{idx}",
+            "order": idx,
+            "x": b["x"],
+            "y": b["y"],
+            "w": b["w"],
+            "h": b["h"],
+            "confidence": b.get("confidence", 1.0),
+            "originalText": "",
+            "translatedText": "",
+            "note": "",
+            "status": "pending",
+            "preset": "dialogue",
+            "writingMode": "vertical" if real_h >= real_w * 0.85 else "horizontal",
+            "fontSize": 22,
+            "strokeWidth": 3,
+            "rotation": 0,
+        })
+    return result
+
+
+def decode_data_url_to_rgb(data_url: str) -> np.ndarray:
+    raw = data_url.split(",", 1)[1] if "," in data_url else data_url
+    img = Image.open(io.BytesIO(base64.b64decode(raw))).convert("RGB")
+    return np.array(img)
+
+
+def decode_data_url_to_mask(data_url: str) -> np.ndarray:
+    if not data_url:
+        return None
+    raw = data_url.split(",", 1)[1] if "," in data_url else data_url
+    img = Image.open(io.BytesIO(base64.b64decode(raw))).convert("RGBA")
+    arr = np.array(img)
+    # 兼容白底灰度掩码与透明底洋红/红色掩码
+    if arr[:, :, 3].min() < 250:
+        return (arr[:, :, 3] > 30).astype(np.uint8) * 255
+    return (arr[:, :, 0] > 127).astype(np.uint8) * 255
+
+
+def encode_mask_png_data_url(mask_u8: np.ndarray) -> str:
+    h, w = mask_u8.shape[:2]
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    hit = mask_u8 > 127
+    rgba[hit] = [255, 64, 129, 175]  # 半透明洋红，前端可直接叠加预览
+    buf = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def encode_rgba_png_data_url(rgba: np.ndarray) -> str:
+    buf = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+ENGINE = VisionEngine()
+
+
+class WorkerHandler(BaseHTTPRequestHandler):
+    def _send_json(self, code: int, payload: dict):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self):
+        if self.path == "/health":
+            return self._send_json(200, ENGINE.health())
+        return self._send_json(404, {"error": "Not Found"})
+
+    def do_POST(self):
+        try:
+            body = self._read_json()
+            if self.path == "/detect":
+                img_rgb = decode_data_url_to_rgb(body["imageBase64"])
+                result = ENGINE.detect(
+                    img_rgb,
+                    conf_thresh=float(body.get("confThreshold", 0.4)),
+                    mask_dilate=int(body.get("maskDilate", 5)),
+                    denoise_screentone=bool(body.get("denoiseScreentone", True)),
+                )
+                return self._send_json(200, result)
+
+            if self.path == "/inpaint":
+                img_rgb = decode_data_url_to_rgb(body["imageBase64"])
+                mask_u8 = decode_data_url_to_mask(body.get("maskBase64", ""))
+                result = ENGINE.inpaint(
+                    img_rgb,
+                    mask_u8,
+                    boxes=body.get("boxes", []),
+                    pad_px=int(body.get("padPx", 96)),
+                    dilate_px=int(body.get("dilatePx", 4)),
+                )
+                return self._send_json(200, result)
+
+            return self._send_json(404, {"error": "Not Found"})
+        except Exception as exc:
+            return self._send_json(500, {"error": str(exc)})
+
+
+def main():
+    host = os.environ.get("WORKER_HOST", "127.0.0.1")
+    port = int(os.environ.get("WORKER_PORT", "8765"))
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    server = ThreadingHTTPServer((host, port), WorkerHandler)
+    print(f"[Open Translator Worker] 已启动: http://{host}:{port}")
+    print(f"[Open Translator Worker] 模型目录: {MODELS_DIR}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

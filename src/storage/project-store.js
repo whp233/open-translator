@@ -55,8 +55,9 @@ export class ProjectStore {
     await this.ensureRoot();
     const id = `proj_${Date.now().toString(36)}_${randomUUID().slice(0, 6)}`;
     const dir = this.projectDir(id);
-    await mkdir(join(dir, 'raw'), { recursive: true });
-    await mkdir(join(dir, 'paint'), { recursive: true });
+    for (const sub of ['raw', 'auto', 'paint', 'mask']) {
+      await mkdir(join(dir, sub), { recursive: true });
+    }
 
     const project = {
       id,
@@ -104,7 +105,9 @@ export class ProjectStore {
       id: pageId,
       originalFilename: basename(filename || storedName),
       rawFile: storedName,
+      autoInpaintFile: null,
       paintFile: null,
+      maskFile: null,
       width: Number(width) || 0,
       height: Number(height) || 0,
       ocrRawText: '',
@@ -115,27 +118,39 @@ export class ProjectStore {
     return page;
   }
 
-  async savePaintLayer(projectId, pageId, dataUrl) {
+  async saveLayerPng(projectId, pageId, layerType, dataUrl) {
+    const mapping = {
+      paint: { folder: 'paint', field: 'paintFile', suffix: 'paint' },
+      auto: { folder: 'auto', field: 'autoInpaintFile', suffix: 'auto' },
+      mask: { folder: 'mask', field: 'maskFile', suffix: 'mask' },
+    };
+    const cfg = mapping[layerType];
+    if (!cfg) throw new Error(`不支持的图层类型: ${layerType}`);
+
     const project = await this.getProject(projectId);
     const page = project.pages.find((p) => p.id === pageId);
     if (!page) throw new Error(`找不到页面: ${pageId}`);
 
     const match = String(dataUrl || '').match(/^data:image\/png;base64,(.+)$/);
-    if (!match) throw new Error('涂白层必须为 PNG Base64 Data URL');
+    if (!match) throw new Error(`${layerType} 图层必须为 PNG Base64 Data URL`);
 
     const buffer = Buffer.from(match[1], 'base64');
-    const paintDir = join(this.projectDir(projectId), 'paint');
-    await mkdir(paintDir, { recursive: true });
-    const paintName = `${safeId(pageId)}_paint.png`;
-    await writeFile(join(paintDir, paintName), buffer);
+    const targetDir = join(this.projectDir(projectId), cfg.folder);
+    await mkdir(targetDir, { recursive: true });
+    const fileName = `${safeId(pageId)}_${cfg.suffix}.png`;
+    await writeFile(join(targetDir, fileName), buffer);
 
-    page.paintFile = paintName;
+    page[cfg.field] = fileName;
     await this.saveProject(project);
-    return { paintFile: paintName };
+    return { [cfg.field]: fileName };
+  }
+
+  async savePaintLayer(projectId, pageId, dataUrl) {
+    return this.saveLayerPng(projectId, pageId, 'paint', dataUrl);
   }
 
   async readProjectFile(projectId, folder, filename) {
-    if (!['raw', 'paint'].includes(folder)) {
+    if (!['raw', 'auto', 'paint', 'mask'].includes(folder)) {
       throw new Error('不允许访问该目录');
     }
     const safeName = basename(filename);

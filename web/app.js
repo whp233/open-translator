@@ -1,18 +1,30 @@
-const SETTINGS_KEY = 'open_translator_settings_v1';
+const SETTINGS_KEY = 'open_translator_settings_v2';
+
+const PRESETS = {
+  dialogue: { font: '"Microsoft YaHei", "PingFang SC", sans-serif', weight: '600', fill: '#111111', stroke: '#ffffff', strokeWidth: 3 },
+  thought: { font: '"SimSun", "Songti SC", "Noto Serif CJK SC", serif', weight: '400', fill: '#222222', stroke: '#ffffff', strokeWidth: 2 },
+  shout: { font: '"Microsoft YaHei", "Heiti SC", sans-serif', weight: '900', fill: '#000000', stroke: '#ffffff', strokeWidth: 5 },
+  sfx: { font: '"Microsoft YaHei", "Heiti SC", sans-serif', weight: '900', fill: '#111111', stroke: '#ffffff', strokeWidth: 6 },
+};
 
 const state = {
   projects: [],
   project: null,
   pageId: null,
   selectedBoxId: null,
-  tool: 'select', // select | draw | brush | eraser
+  tool: 'select', // select | draw | brush | clone | eraser | erase_auto
   brushSize: 24,
   brushColor: '#ffffff',
+  clonePicking: false,
+  cloneSource: null, // { x, y } in original image pixels
   zoom: 1,
-  layers: { paint: true, typeset: true, boxes: true },
+  layers: { auto: true, paint: true, mask: false, typeset: true, boxes: true },
   rawImg: null,
+  autoCanvas: document.createElement('canvas'),
   paintCanvas: document.createElement('canvas'),
+  maskCanvas: document.createElement('canvas'),
   dirtyPaint: false,
+  dirtyAuto: false,
   drag: null,
   settings: loadSettings(),
 };
@@ -21,15 +33,20 @@ const els = {
   projectSelect: document.getElementById('projectSelect'),
   newProjectBtn: document.getElementById('newProjectBtn'),
   imageUploadInput: document.getElementById('imageUploadInput'),
-  runOcrBtn: document.getElementById('runOcrBtn'),
-  autoFillBtn: document.getElementById('autoFillBtn'),
+  detectWorkerBtn: document.getElementById('detectWorkerBtn'),
+  collageOcrBtn: document.getElementById('collageOcrBtn'),
+  inpaintWorkerBtn: document.getElementById('inpaintWorkerBtn'),
   translatePageBtn: document.getElementById('translatePageBtn'),
   exportPngBtn: document.getElementById('exportPngBtn'),
   toolGrid: document.getElementById('toolGrid'),
+  pickCloneBtn: document.getElementById('pickCloneBtn'),
   brushSizeInput: document.getElementById('brushSizeInput'),
   brushSizeVal: document.getElementById('brushSizeVal'),
   brushColorInput: document.getElementById('brushColorInput'),
+  autoFillBtn: document.getElementById('autoFillBtn'),
+  toggleAuto: document.getElementById('toggleAuto'),
   togglePaint: document.getElementById('togglePaint'),
+  toggleMask: document.getElementById('toggleMask'),
   toggleTypeset: document.getElementById('toggleTypeset'),
   toggleBoxes: document.getElementById('toggleBoxes'),
   pageCount: document.getElementById('pageCount'),
@@ -45,6 +62,7 @@ const els = {
   mainCanvas: document.getElementById('mainCanvas'),
   boxList: document.getElementById('boxList'),
   sortBoxesBtn: document.getElementById('sortBoxesBtn'),
+  autoFitFontsBtn: document.getElementById('autoFitFontsBtn'),
   saveProjectBtn: document.getElementById('saveProjectBtn'),
   glossSource: document.getElementById('glossSource'),
   glossTarget: document.getElementById('glossTarget'),
@@ -52,17 +70,21 @@ const els = {
   addGlossBtn: document.getElementById('addGlossBtn'),
   stylePromptInput: document.getElementById('stylePromptInput'),
   glossaryList: document.getElementById('glossaryList'),
+  workerUrlInput: document.getElementById('workerUrlInput'),
+  testWorkerBtn: document.getElementById('testWorkerBtn'),
+  fullPageOcrBtn: document.getElementById('fullPageOcrBtn'),
+  workerStatusBox: document.getElementById('workerStatusBox'),
   apiKeyInput: document.getElementById('apiKeyInput'),
   baseUrlInput: document.getElementById('baseUrlInput'),
-  ocrPurposeSelect: document.getElementById('ocrPurposeSelect'),
   chatModelInput: document.getElementById('chatModelInput'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
   envKeyHint: document.getElementById('envKeyHint'),
   rawOcrOutput: document.getElementById('rawOcrOutput'),
 };
 
-const ctx = els.mainCanvas.getContext('2d');
+const autoCtx = state.autoCanvas.getContext('2d');
 const paintCtx = state.paintCanvas.getContext('2d');
+const maskCtx = state.maskCanvas.getContext('2d');
 
 function loadSettings() {
   try {
@@ -70,11 +92,16 @@ function loadSettings() {
     return {
       apiKey: saved.apiKey || '',
       baseUrl: saved.baseUrl || 'https://api.deepseek.com',
-      purpose: saved.purpose || 'rich_layout_recognition',
       chatModel: saved.chatModel || 'deepseek-chat',
+      workerUrl: saved.workerUrl || 'http://127.0.0.1:8765',
     };
   } catch {
-    return { apiKey: '', baseUrl: 'https://api.deepseek.com', purpose: 'rich_layout_recognition', chatModel: 'deepseek-chat' };
+    return {
+      apiKey: '',
+      baseUrl: 'https://api.deepseek.com',
+      chatModel: 'deepseek-chat',
+      workerUrl: 'http://127.0.0.1:8765',
+    };
   }
 }
 
@@ -103,13 +130,13 @@ async function api(path, options = {}) {
 async function init() {
   els.apiKeyInput.value = state.settings.apiKey;
   els.baseUrlInput.value = state.settings.baseUrl;
-  els.ocrPurposeSelect.value = state.settings.purpose;
   els.chatModelInput.value = state.settings.chatModel;
+  els.workerUrlInput.value = state.settings.workerUrl;
 
   const health = await api('/api/health');
   els.envKeyHint.textContent = health.hasEnvKey
-    ? '服务端 .env 已检测到 DEEPSEEK_API_KEY（此处留空即可直接使用）。'
-    : '服务端未配置 .env 密钥，请在此填入你的 DeepSeek API Key。';
+    ? '服务端 .env 已检测到 DEEPSEEK_API_KEY（此处留空即可）。'
+    : '服务端未配置 .env 密钥，请在此填入 DeepSeek API Key。';
 
   await refreshProjects();
   bindEvents();
@@ -169,11 +196,10 @@ function renderPageList() {
 }
 
 async function selectPage(pageId) {
-  if (state.dirtyPaint) {
-    await flushPaintLayer();
-  }
+  await flushDirtyLayers();
   state.pageId = pageId;
   state.selectedBoxId = null;
+  state.cloneSource = null;
   renderPageList();
 
   const page = currentPage();
@@ -184,19 +210,19 @@ async function selectPage(pageId) {
   const img = await loadImage(rawUrl);
   state.rawImg = img;
 
-  state.paintCanvas.width = img.naturalWidth;
-  state.paintCanvas.height = img.naturalHeight;
-  paintCtx.clearRect(0, 0, state.paintCanvas.width, state.paintCanvas.height);
-
-  if (page.paintFile) {
-    try {
-      const pUrl = `/api/projects/${state.project.id}/files/paint/${encodeURIComponent(page.paintFile)}?t=${Date.now()}`;
-      const pImg = await loadImage(pUrl);
-      paintCtx.drawImage(pImg, 0, 0);
-    } catch {
-      // 忽略尚未生成的修补层
-    }
+  for (const [cv, c] of [
+    [state.autoCanvas, autoCtx],
+    [state.paintCanvas, paintCtx],
+    [state.maskCanvas, maskCtx],
+  ]) {
+    cv.width = img.naturalWidth;
+    cv.height = img.naturalHeight;
+    c.clearRect(0, 0, cv.width, cv.height);
   }
+
+  await loadLayerIfExists(page.autoInpaintFile, 'auto', autoCtx);
+  await loadLayerIfExists(page.paintFile, 'paint', paintCtx);
+  await loadLayerIfExists(page.maskFile, 'mask', maskCtx);
 
   els.emptyHint.classList.add('hidden');
   els.canvasStack.classList.remove('hidden');
@@ -206,6 +232,17 @@ async function selectPage(pageId) {
   renderCanvas();
   renderBoxList();
   setStatus(`已加载 ${page.originalFilename} (${img.naturalWidth}×${img.naturalHeight})`);
+}
+
+async function loadLayerIfExists(filename, folder, targetCtx) {
+  if (!filename || !state.project) return;
+  try {
+    const url = `/api/projects/${state.project.id}/files/${folder}/${encodeURIComponent(filename)}?t=${Date.now()}`;
+    const img = await loadImage(url);
+    targetCtx.drawImage(img, 0, 0);
+  } catch {
+    // 忽略尚未生成的图层
+  }
 }
 
 function loadImage(src) {
@@ -241,15 +278,25 @@ function renderCanvas(exportMode = false) {
   // 1. 原图层
   c.drawImage(img, 0, 0, w, h);
 
-  // 2. 涂白修补层
+  // 2. AI 自动修补层 (LaMa)
+  if (exportMode || state.layers.auto) {
+    c.drawImage(state.autoCanvas, 0, 0, w, h);
+  }
+
+  // 3. 人工精修层 (笔刷 / 仿制图章)
   if (exportMode || state.layers.paint) {
     c.drawImage(state.paintCanvas, 0, 0, w, h);
+  }
+
+  // 4. 文字像素掩码 (仅编辑视图)
+  if (!exportMode && state.layers.mask) {
+    c.drawImage(state.maskCanvas, 0, 0, w, h);
   }
 
   const page = currentPage();
   const boxes = page?.boxes || [];
 
-  // 3. 嵌字渲染层
+  // 5. 嵌字渲染层
   if (exportMode || state.layers.typeset) {
     for (const box of boxes) {
       if (!box.translatedText || !box.translatedText.trim()) continue;
@@ -257,7 +304,7 @@ function renderCanvas(exportMode = false) {
     }
   }
 
-  // 4. 气泡框与编号（仅编辑视图）
+  // 6. 气泡框与仿制图章取样点标记（仅编辑视图）
   if (!exportMode && state.layers.boxes) {
     for (const box of boxes) {
       const bx = box.x * w;
@@ -271,7 +318,6 @@ function renderCanvas(exportMode = false) {
       c.lineWidth = selected ? 2.5 : 1.5;
       c.strokeRect(bx, by, bw, bh);
 
-      // 编号徽章
       const tag = `#${box.order}`;
       c.fillStyle = selected ? '#f5b041' : '#22201e';
       c.fillRect(bx, Math.max(0, by - 18), 28, 18);
@@ -279,7 +325,6 @@ function renderCanvas(exportMode = false) {
       c.font = 'bold 12px sans-serif';
       c.fillText(tag, bx + 4, Math.max(13, by - 5));
 
-      // 右下角缩放手柄
       if (selected) {
         c.fillStyle = '#f5b041';
         c.fillRect(bx + bw - 8, by + bh - 8, 12, 12);
@@ -288,7 +333,40 @@ function renderCanvas(exportMode = false) {
     }
   }
 
+  if (!exportMode && state.tool === 'clone' && state.cloneSource) {
+    const sx = state.cloneSource.x * scale;
+    const sy = state.cloneSource.y * scale;
+    c.save();
+    c.strokeStyle = '#ff6b6b';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(sx, sy, 8, 0, Math.PI * 2);
+    c.moveTo(sx - 12, sy);
+    c.lineTo(sx + 12, sy);
+    c.moveTo(sx, sy - 12);
+    c.lineTo(sx, sy + 12);
+    c.stroke();
+    c.restore();
+  }
+
   return targetCanvas;
+}
+
+/**
+ * 将竖排文本拆分为渲染 token，自动识别纵中横（！？ / ?! / !! / ?? / 两位数字）
+ */
+function tokenizeVertical(text) {
+  const tokens = [];
+  const regex = /(！？|!\?|!!|\?\?|\d{2})|([\s\S])/g;
+  let m;
+  while ((m = regex.exec(text)) !== null) {
+    if (m[1]) {
+      tokens.push({ text: m[1], tcy: true });
+    } else {
+      tokens.push({ text: m[2], tcy: false });
+    }
+  }
+  return tokens;
 }
 
 function drawTypesetText(c, box, canvasW, canvasH, scale) {
@@ -297,44 +375,51 @@ function drawTypesetText(c, box, canvasW, canvasH, scale) {
   const bw = box.w * canvasW;
   const bh = box.h * canvasH;
   const text = box.translatedText.trim();
+  const preset = PRESETS[box.preset] || PRESETS.dialogue;
   const fontSize = Math.max(10, Math.round((box.fontSize || 22) * scale));
-  const strokeW = Math.max(0, (box.strokeWidth ?? 3) * scale);
+  const strokeW = Math.max(0, (box.strokeWidth ?? preset.strokeWidth) * scale);
+  const rotation = Number(box.rotation || 0) * (Math.PI / 180);
 
   c.save();
-  c.font = `600 ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+  c.translate(bx + bw / 2, by + bh / 2);
+  if (rotation !== 0) c.rotate(rotation);
+  c.font = `${preset.weight} ${fontSize}px ${preset.font}`;
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.lineJoin = 'round';
-  c.fillStyle = '#111111';
-  c.strokeStyle = '#ffffff';
+  c.fillStyle = preset.fill;
+  c.strokeStyle = preset.stroke;
   c.lineWidth = strokeW;
 
   if (box.writingMode === 'vertical') {
-    const lineStep = fontSize * 1.15;
-    const charStep = fontSize * 1.05;
-    const maxCharsPerCol = Math.max(1, Math.floor((bh - 8) / charStep));
+    const lineStep = fontSize * 1.18;
+    const charStep = fontSize * 1.06;
+    const maxTokensPerCol = Math.max(1, Math.floor((bh - 8) / charStep));
     const cols = [];
     for (const para of text.split(/\n/)) {
-      const chars = Array.from(para);
-      for (let i = 0; i < chars.length; i += maxCharsPerCol) {
-        cols.push(chars.slice(i, i + maxCharsPerCol));
+      const toks = tokenizeVertical(para);
+      for (let i = 0; i < toks.length; i += maxTokensPerCol) {
+        cols.push(toks.slice(i, i + maxTokensPerCol));
       }
     }
     const totalW = cols.length * lineStep;
-    const startX = bx + bw / 2 + totalW / 2 - lineStep / 2;
+    const startX = totalW / 2 - lineStep / 2;
 
     cols.forEach((col, colIdx) => {
       const x = startX - colIdx * lineStep;
       const colH = col.length * charStep;
-      const startY = by + bh / 2 - colH / 2 + charStep / 2;
-      col.forEach((ch, rowIdx) => {
+      const startY = -colH / 2 + charStep / 2;
+      col.forEach((tok, rowIdx) => {
         const y = startY + rowIdx * charStep;
-        const rotatePunct = /[—…「」『』（）()~～]/.test(ch);
         c.save();
         c.translate(x, y);
-        if (rotatePunct) c.rotate(Math.PI / 2);
-        if (strokeW > 0) c.strokeText(ch, 0, 0);
-        c.fillText(ch, 0, 0);
+        if (tok.tcy) {
+          c.font = `${preset.weight} ${Math.round(fontSize * 0.78)}px ${preset.font}`;
+        } else if (/[—…「」『』（）()~～－-]/.test(tok.text)) {
+          c.rotate(Math.PI / 2);
+        }
+        if (strokeW > 0) c.strokeText(tok.text, 0, 0);
+        c.fillText(tok.text, 0, 0);
         c.restore();
       });
     });
@@ -355,22 +440,123 @@ function drawTypesetText(c, box, canvasW, canvasH, scale) {
       if (cur) lines.push(cur);
     }
     const totalH = lines.length * lineStep;
-    const startY = by + bh / 2 - totalH / 2 + lineStep / 2;
+    const startY = -totalH / 2 + lineStep / 2;
     lines.forEach((line, idx) => {
-      const x = bx + bw / 2;
       const y = startY + idx * lineStep;
-      if (strokeW > 0) c.strokeText(line, x, y);
-      c.fillText(line, x, y);
+      if (strokeW > 0) c.strokeText(line, 0, y);
+      c.fillText(line, 0, y);
     });
   }
   c.restore();
+}
+
+/**
+ * 构建干净的白底「编号气泡拼图（Contact Sheet）」：
+ * - 外扩 16% 留白防止切残符号/浊点
+ * - 小气泡 (< 48px) 自动 2x 放大
+ * - 每块上方印清晰 `[#N]` 编号，底色纯白，彻底消灭网点干扰与复读退化
+ */
+function buildBubbleCollage(boxes) {
+  const img = state.rawImg;
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  const headerH = 34;
+  const cellGap = 24;
+  const cols = Math.min(3, Math.max(1, boxes.length));
+
+  const crops = boxes.map((box, idx) => {
+    const padX = Math.max(16, Math.round(box.w * W * 0.16));
+    const padY = Math.max(16, Math.round(box.h * H * 0.16));
+    const sx = Math.max(0, Math.round(box.x * W) - padX);
+    const sy = Math.max(0, Math.round(box.y * H) - padY);
+    const ex = Math.min(W, Math.round((box.x + box.w) * W) + padX);
+    const ey = Math.min(H, Math.round((box.y + box.h) * H) + padY);
+    const sw = Math.max(8, ex - sx);
+    const sh = Math.max(8, ey - sy);
+
+    let scale = 1;
+    if (Math.min(sw, sh) < 64) scale = 2;
+    if (Math.max(sw, sh) * scale > 480) scale = 480 / Math.max(sw, sh);
+
+    return {
+      order: box.order || idx + 1,
+      id: box.id,
+      sx, sy, sw, sh,
+      dw: Math.round(sw * scale),
+      dh: Math.round(sh * scale),
+    };
+  });
+
+  const rows = [];
+  for (let i = 0; i < crops.length; i += cols) {
+    rows.push(crops.slice(i, i + cols));
+  }
+
+  const rowWidths = rows.map((r) => r.reduce((s, c) => s + Math.max(120, c.dw) + cellGap, cellGap));
+  const rowHeights = rows.map((r) => Math.max(...r.map((c) => c.dh + headerH)) + cellGap);
+  const totalW = Math.max(400, ...rowWidths);
+  const totalH = rowHeights.reduce((s, h) => s + h, cellGap);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = totalW;
+  canvas.height = totalH;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#ffffff';
+  c.fillRect(0, 0, totalW, totalH);
+
+  let curY = cellGap;
+  rows.forEach((row, rIdx) => {
+    let curX = cellGap;
+    for (const item of row) {
+      const boxW = Math.max(120, item.dw);
+      // 编号标题条
+      c.fillStyle = '#111111';
+      c.font = 'bold 24px monospace';
+      c.textBaseline = 'top';
+      c.fillText(`[#${item.order}]`, curX, curY);
+
+      // 裁切气泡本体 + 淡灰细边框
+      c.drawImage(img, item.sx, item.sy, item.sw, item.sh, curX, curY + headerH, item.dw, item.dh);
+      c.strokeStyle = '#cccccc';
+      c.lineWidth = 1;
+      c.strokeRect(curX, curY + headerH, item.dw, item.dh);
+
+      curX += boxW + cellGap;
+    }
+    curY += rowHeights[rIdx];
+  });
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    boxIds: crops.map((c) => c.id),
+  };
+}
+
+function autoFitBoxFonts() {
+  const page = currentPage();
+  if (!page || !state.rawImg) return;
+  const W = state.rawImg.naturalWidth;
+  const H = state.rawImg.naturalHeight;
+  for (const box of page.boxes || []) {
+    const txt = (box.translatedText || '').trim();
+    if (!txt) continue;
+    const bw = box.w * W;
+    const bh = box.h * H;
+    const charCount = Math.max(1, txt.replace(/\s+/g, '').length);
+    const areaPerChar = (bw * bh * 0.68) / charCount;
+    const ideal = Math.round(Math.sqrt(areaPerChar));
+    box.fontSize = Math.max(14, Math.min(48, ideal));
+  }
+  renderBoxList();
+  renderCanvas();
+  setStatus('已按各气泡面积自动估算字号');
 }
 
 function renderBoxList() {
   const page = currentPage();
   const boxes = page?.boxes || [];
   if (boxes.length === 0) {
-    els.boxList.innerHTML = '<div class="hint-box">暂无气泡框。点击顶部「云端 OCR 识别」或用左侧「手动画框」添加。</div>';
+    els.boxList.innerHTML = '<div class="hint-box">暂无气泡框。点击顶部「1. 手机切框 (CTD)」或左侧「手动画框」添加。</div>';
     return;
   }
 
@@ -386,17 +572,24 @@ function renderBoxList() {
             <option value="proofread" ${b.status === 'proofread' ? 'selected' : ''}>已校</option>
             <option value="question" ${b.status === 'question' ? 'selected' : ''}>存疑</option>
           </select>
-          <button class="btn-del" data-action="delete" title="删除该框">删除</button>
+          <select data-field="preset" title="汉化字体样式预设">
+            <option value="dialogue" ${(b.preset || 'dialogue') === 'dialogue' ? 'selected' : ''}>对话</option>
+            <option value="thought" ${b.preset === 'thought' ? 'selected' : ''}>独白</option>
+            <option value="shout" ${b.preset === 'shout' ? 'selected' : ''}>爆发</option>
+            <option value="sfx" ${b.preset === 'sfx' ? 'selected' : ''}>拟声</option>
+          </select>
+          <button class="btn-del" data-action="delete" title="删除该框">删</button>
         </div>
         <textarea data-field="originalText" placeholder="日文原文">${escapeHtml(b.originalText || '')}</textarea>
-        <textarea data-field="translatedText" placeholder="中文译文（实时嵌字预览）">${escapeHtml(b.translatedText || '')}</textarea>
+        <textarea data-field="translatedText" placeholder="中文译文（支持竖排 ！？ 纵中横）">${escapeHtml(b.translatedText || '')}</textarea>
         <div class="box-controls">
           <select data-field="writingMode">
             <option value="vertical" ${b.writingMode === 'vertical' ? 'selected' : ''}>竖排</option>
             <option value="horizontal" ${b.writingMode === 'horizontal' ? 'selected' : ''}>横排</option>
           </select>
-          <label>字号 <input type="number" min="10" max="72" value="${b.fontSize || 22}" data-field="fontSize" style="width:54px;" /></label>
-          <label>描边 <input type="number" min="0" max="12" value="${b.strokeWidth ?? 3}" data-field="strokeWidth" style="width:46px;" /></label>
+          <label>字号 <input type="number" min="10" max="72" value="${b.fontSize || 22}" data-field="fontSize" style="width:50px;" /></label>
+          <label>描边 <input type="number" min="0" max="12" value="${b.strokeWidth ?? 3}" data-field="strokeWidth" style="width:44px;" /></label>
+          <label>旋转 <input type="number" min="-45" max="45" value="${b.rotation || 0}" data-field="rotation" style="width:48px;" />°</label>
         </div>
       </div>`;
     })
@@ -415,29 +608,36 @@ function renderGlossary() {
     .join('');
 }
 
+async function flushDirtyLayers() {
+  const page = currentPage();
+  if (!page || !state.project) return;
+  if (state.dirtyPaint) {
+    const res = await api(`/api/projects/${state.project.id}/pages/${page.id}/paint`, {
+      method: 'PUT',
+      body: JSON.stringify({ dataUrl: state.paintCanvas.toDataURL('image/png') }),
+    });
+    page.paintFile = res.paintFile;
+    state.dirtyPaint = false;
+  }
+  if (state.dirtyAuto) {
+    const res = await api(`/api/projects/${state.project.id}/pages/${page.id}/auto-inpaint`, {
+      method: 'PUT',
+      body: JSON.stringify({ dataUrl: state.autoCanvas.toDataURL('image/png') }),
+    });
+    page.autoInpaintFile = res.autoInpaintFile;
+    state.dirtyAuto = false;
+  }
+}
+
 async function saveProjectNow() {
   if (!state.project) return;
   state.project.stylePrompt = els.stylePromptInput.value;
-  if (state.dirtyPaint) {
-    await flushPaintLayer();
-  }
+  await flushDirtyLayers();
   await api(`/api/projects/${state.project.id}`, {
     method: 'PUT',
     body: JSON.stringify(state.project),
   });
-  setStatus('工程已保存');
-}
-
-async function flushPaintLayer() {
-  const page = currentPage();
-  if (!page || !state.dirtyPaint) return;
-  const dataUrl = state.paintCanvas.toDataURL('image/png');
-  const res = await api(`/api/projects/${state.project.id}/pages/${page.id}/paint`, {
-    method: 'PUT',
-    body: JSON.stringify({ dataUrl }),
-  });
-  page.paintFile = res.paintFile;
-  state.dirtyPaint = false;
+  setStatus('工程与双修补层已保存');
 }
 
 function autoFillWhiteBubbles() {
@@ -445,7 +645,6 @@ function autoFillWhiteBubbles() {
   if (!page || !state.rawImg) return;
   const W = state.rawImg.naturalWidth;
   const H = state.rawImg.naturalHeight;
-
   const off = document.createElement('canvas');
   off.width = W;
   off.height = H;
@@ -459,8 +658,6 @@ function autoFillWhiteBubbles() {
     const w = Math.min(W - x, Math.round(box.w * W));
     const h = Math.min(H - y, Math.round(box.h * H));
     if (w < 4 || h < 4) continue;
-
-    // 采样边框四周像素计算背景主色，避开纯网点/深图误涂
     const sample = octx.getImageData(x, y, w, h).data;
     const rs = [], gs = [], bs = [];
     for (let px = 0; px < w; px += 2) {
@@ -476,7 +673,7 @@ function autoFillWhiteBubbles() {
   }
   state.dirtyPaint = true;
   renderCanvas();
-  setStatus(`已按边缘主色自动涂白 ${count} 个气泡（可用触控橡皮擦/笔刷精修）`);
+  setStatus(`已快捷填涂 ${count} 个气泡（复杂网点推荐用「3. 手机修图 (LaMa)」或仿制图章）`);
 }
 
 function getCanvasPoint(e) {
@@ -484,8 +681,6 @@ function getCanvasPoint(e) {
   const cx = (e.clientX - rect.left) * (els.mainCanvas.width / rect.width);
   const cy = (e.clientY - rect.top) * (els.mainCanvas.height / rect.height);
   return {
-    cx,
-    cy,
     nx: cx / els.mainCanvas.width,
     ny: cy / els.mainCanvas.height,
     px: (cx / els.mainCanvas.width) * state.paintCanvas.width,
@@ -512,12 +707,7 @@ function bindEvents() {
       const img = await loadImage(dataUrl);
       const { page } = await api(`/api/projects/${state.project.id}/pages`, {
         method: 'POST',
-        body: JSON.stringify({
-          filename: file.name,
-          dataUrl,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-        }),
+        body: JSON.stringify({ filename: file.name, dataUrl, width: img.naturalWidth, height: img.naturalHeight }),
       });
       state.project.pages.push(page);
       lastPageId = page.id;
@@ -536,18 +726,30 @@ function bindEvents() {
     const btn = e.target.closest('[data-tool]');
     if (!btn) return;
     state.tool = btn.dataset.tool;
+    state.clonePicking = false;
     els.toolGrid.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    if (state.tool === 'clone') {
+      setStatus('仿制图章：按住 Alt+点击（或点左侧「设定取样点」）吸取周边网点，再涂抹修补');
+    }
+    renderCanvas();
+  });
+
+  els.pickCloneBtn.addEventListener('click', () => {
+    state.tool = 'clone';
+    state.clonePicking = true;
+    els.toolGrid.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === 'clone'));
+    setStatus('请在画布的干净网点/背景处点击一下作为取样点');
   });
 
   els.brushSizeInput.addEventListener('input', () => {
     state.brushSize = Number(els.brushSizeInput.value);
     els.brushSizeVal.textContent = String(state.brushSize);
   });
-  els.brushColorInput.addEventListener('input', () => {
-    state.brushColor = els.brushColorInput.value;
-  });
+  els.brushColorInput.addEventListener('input', () => { state.brushColor = els.brushColorInput.value; });
 
+  els.toggleAuto.addEventListener('change', () => { state.layers.auto = els.toggleAuto.checked; renderCanvas(); });
   els.togglePaint.addEventListener('change', () => { state.layers.paint = els.togglePaint.checked; renderCanvas(); });
+  els.toggleMask.addEventListener('change', () => { state.layers.mask = els.toggleMask.checked; renderCanvas(); });
   els.toggleTypeset.addEventListener('change', () => { state.layers.typeset = els.toggleTypeset.checked; renderCanvas(); });
   els.toggleBoxes.addEventListener('change', () => { state.layers.boxes = els.toggleBoxes.checked; renderCanvas(); });
 
@@ -555,7 +757,6 @@ function bindEvents() {
   els.zoomOutBtn.addEventListener('click', () => { state.zoom = Math.max(0.2, Number((state.zoom - 0.15).toFixed(2))); els.zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`; renderCanvas(); });
   els.zoomFitBtn.addEventListener('click', () => { fitZoom(); renderCanvas(); });
 
-  // 右侧 Tab 切换
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
@@ -563,38 +764,103 @@ function bindEvents() {
     });
   });
 
-  // 核心工作流按钮
-  els.runOcrBtn.addEventListener('click', async () => {
+  // 1. 手机 Termux CTD 切框 + 像素掩码
+  els.detectWorkerBtn.addEventListener('click', async () => {
     const page = currentPage();
     if (!page) return setStatus('请先导入并选中一页漫画');
-    els.runOcrBtn.disabled = true;
-    setStatus(`正在调用 DeepSeek OCR (${state.settings.purpose})...`);
+    els.detectWorkerBtn.disabled = true;
+    setStatus('正在调用手机节点检测气泡与像素文字掩码...');
     try {
-      const res = await api('/api/ocr', {
+      const res = await api('/api/worker/detect', {
         method: 'POST',
         body: JSON.stringify({
           projectId: state.project.id,
           pageId: page.id,
-          purpose: state.settings.purpose,
-          baseUrl: state.settings.baseUrl,
+          workerUrl: state.settings.workerUrl,
         }),
       });
-      page.boxes = res.boxes;
-      page.ocrRawText = res.rawText;
-      els.rawOcrOutput.textContent = res.rawText || '（空返回）';
+      page.boxes = res.boxes || [];
+      page.maskFile = res.page?.maskFile || page.maskFile;
+      maskCtx.clearRect(0, 0, state.maskCanvas.width, state.maskCanvas.height);
+      await loadLayerIfExists(page.maskFile, 'mask', maskCtx);
       renderPageList();
       renderCanvas();
       renderBoxList();
-      setStatus(`OCR 完成：识别到 ${res.boxes.length} 个气泡框`);
+      setStatus(`切框完成 (${res.engine}, ${res.elapsedMs}ms)：检测到 ${page.boxes.length} 个气泡`);
     } catch (err) {
-      setStatus(`OCR 失败: ${err.message}`);
+      setStatus(`手机切框失败: ${err.message}`);
     } finally {
-      els.runOcrBtn.disabled = false;
+      els.detectWorkerBtn.disabled = false;
     }
   });
 
-  els.autoFillBtn.addEventListener('click', autoFillWhiteBubbles);
+  // 2. 编号气泡拼图 OCR（根治整页退化与复读）
+  els.collageOcrBtn.addEventListener('click', async () => {
+    const page = currentPage();
+    if (!page || !page.boxes.length) return setStatus('请先用「1. 手机切框」或「手动画框」框出气泡');
+    els.collageOcrBtn.disabled = true;
+    setStatus('正在生成白底编号气泡拼图并调用云端 OCR...');
+    try {
+      const collage = buildBubbleCollage(page.boxes);
+      const res = await api('/api/ocr-collage', {
+        method: 'POST',
+        body: JSON.stringify({
+          collageDataUrl: collage.dataUrl,
+          boxIds: collage.boxIds,
+          baseUrl: state.settings.baseUrl,
+        }),
+      });
+      const map = new Map((res.items || []).map((it) => [it.id, it.text]));
+      let filled = 0;
+      for (const b of page.boxes) {
+        const txt = map.get(b.id);
+        if (txt) {
+          b.originalText = txt;
+          filled++;
+        }
+      }
+      page.ocrRawText = res.rawText || '';
+      els.rawOcrOutput.textContent = page.ocrRawText || '（空返回）';
+      renderBoxList();
+      await saveProjectNow();
+      setStatus(`拼图 OCR 完成：已回填 ${filled}/${page.boxes.length} 个气泡原文`);
+    } catch (err) {
+      setStatus(`拼图 OCR 失败: ${err.message}`);
+    } finally {
+      els.collageOcrBtn.disabled = false;
+    }
+  });
 
+  // 3. 手机分级局部 LaMa 修图（写入独立的 AI 修补层）
+  els.inpaintWorkerBtn.addEventListener('click', async () => {
+    const page = currentPage();
+    if (!page) return setStatus('请先导入并选中一页漫画');
+    els.inpaintWorkerBtn.disabled = true;
+    setStatus('正在调用手机节点执行分级修图（纯白填涂 + 复杂背景局部 LaMa）...');
+    try {
+      const res = await api('/api/worker/inpaint', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId: state.project.id,
+          pageId: page.id,
+          workerUrl: state.settings.workerUrl,
+          boxes: page.boxes,
+        }),
+      });
+      page.autoInpaintFile = res.autoInpaintFile;
+      autoCtx.clearRect(0, 0, state.autoCanvas.width, state.autoCanvas.height);
+      await loadLayerIfExists(page.autoInpaintFile, 'auto', autoCtx);
+      renderCanvas();
+      const s = res.stats || {};
+      setStatus(`手机修图完成 (${s.elapsedMs || 0}ms)：纯色无损 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
+    } catch (err) {
+      setStatus(`手机修图失败: ${err.message}`);
+    } finally {
+      els.inpaintWorkerBtn.disabled = false;
+    }
+  });
+
+  // 4. 整页带术语表 AI 初翻
   els.translatePageBtn.addEventListener('click', async () => {
     const page = currentPage();
     if (!page || !page.boxes.length) return setStatus('当前页没有可翻译的气泡框');
@@ -631,6 +897,7 @@ function bindEvents() {
     }
   });
 
+  // 5. 导出成品 PNG
   els.exportPngBtn.addEventListener('click', () => {
     const page = currentPage();
     if (!page || !state.rawImg) return;
@@ -639,9 +906,55 @@ function bindEvents() {
     link.download = `translated_${page.originalFilename.replace(/\.[^.]+$/, '')}.png`;
     link.href = outCanvas.toDataURL('image/png');
     link.click();
-    setStatus(`已导出原图分辨率成品 PNG`);
+    setStatus('已按原图分辨率导出成品 PNG');
   });
 
+  // 兜底整页云端 OCR
+  els.fullPageOcrBtn.addEventListener('click', async () => {
+    const page = currentPage();
+    if (!page) return setStatus('请先导入并选中一页漫画');
+    els.fullPageOcrBtn.disabled = true;
+    setStatus('正在执行兜底整页云端 OCR...');
+    try {
+      const res = await api('/api/ocr', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId: state.project.id,
+          pageId: page.id,
+          purpose: 'rich_layout_recognition',
+          baseUrl: state.settings.baseUrl,
+        }),
+      });
+      page.boxes = res.boxes;
+      page.ocrRawText = res.rawText;
+      els.rawOcrOutput.textContent = res.rawText || '（空返回）';
+      renderPageList();
+      renderCanvas();
+      renderBoxList();
+      setStatus(`整页 OCR 完成：识别到 ${res.boxes.length} 个框`);
+    } catch (err) {
+      setStatus(`整页 OCR 失败: ${err.message}`);
+    } finally {
+      els.fullPageOcrBtn.disabled = false;
+    }
+  });
+
+  // 测试手机节点连通性
+  els.testWorkerBtn.addEventListener('click', async () => {
+    const url = els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765';
+    els.workerStatusBox.textContent = '正在检测手机节点...';
+    try {
+      const info = await api(`/api/worker/health?url=${encodeURIComponent(url)}`);
+      const ctd = info.models?.ctd ? '已加载' : '未下载(OpenCV兜底)';
+      const lama = info.models?.lama ? `已加载 (${info.models.lamaFile})` : '未下载(Telea兜底)';
+      els.workerStatusBox.textContent = `连接成功 (${info.machine}) | CTD: ${ctd} | LaMa: ${lama}`;
+    } catch (err) {
+      els.workerStatusBox.textContent = `连接失败: ${err.message}`;
+    }
+  });
+
+  els.autoFillBtn.addEventListener('click', autoFillWhiteBubbles);
+  els.autoFitFontsBtn.addEventListener('click', autoFitBoxFonts);
   els.saveProjectBtn.addEventListener('click', saveProjectNow);
 
   els.sortBoxesBtn.addEventListener('click', () => {
@@ -658,7 +971,6 @@ function bindEvents() {
     renderBoxList();
   });
 
-  // 翻校卡片联动编辑
   els.boxList.addEventListener('click', (e) => {
     const card = e.target.closest('[data-box-id]');
     if (!card) return;
@@ -687,10 +999,13 @@ function bindEvents() {
     const box = currentPage()?.boxes.find((b) => b.id === card.dataset.boxId);
     if (!box) return;
     box[field] = e.target.type === 'number' ? Number(e.target.value) : e.target.value;
+    if (field === 'preset' && PRESETS[box.preset]) {
+      box.strokeWidth = PRESETS[box.preset].strokeWidth;
+      renderBoxList();
+    }
     renderCanvas();
   });
 
-  // 术语表操作
   els.addGlossBtn.addEventListener('click', () => {
     const source = els.glossSource.value.trim();
     const target = els.glossTarget.value.trim();
@@ -710,28 +1025,44 @@ function bindEvents() {
     renderGlossary();
   });
 
-  // 设置保存
   els.saveSettingsBtn.addEventListener('click', () => {
     state.settings = {
       apiKey: els.apiKeyInput.value.trim(),
       baseUrl: els.baseUrlInput.value.trim() || 'https://api.deepseek.com',
-      purpose: els.ocrPurposeSelect.value,
       chatModel: els.chatModelInput.value.trim() || 'deepseek-chat',
+      workerUrl: els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765',
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
     setStatus('设置已保存到本地浏览器');
   });
 
-  // 画布 Pointer Events（同时原生支持鼠标与 10 点触控屏）
+  // 画布 Pointer Events（原生支持鼠标 + 10 点触控 + 仿制图章 + 双层橡皮）
   els.mainCanvas.addEventListener('pointerdown', (e) => {
     const page = currentPage();
     if (!page || !state.rawImg) return;
     els.mainCanvas.setPointerCapture(e.pointerId);
     const pt = getCanvasPoint(e);
 
-    if (state.tool === 'brush' || state.tool === 'eraser') {
+    if (state.tool === 'clone') {
+      if (e.altKey || state.clonePicking || !state.cloneSource) {
+        state.cloneSource = { x: pt.px, y: pt.py };
+        state.clonePicking = false;
+        setStatus(`图章取样点已设在 (${Math.round(pt.px)}, ${Math.round(pt.py)})，现在可直接涂抹复制网点`);
+        renderCanvas();
+        return;
+      }
+      state.drag = {
+        type: 'clone',
+        offsetX: state.cloneSource.x - pt.px,
+        offsetY: state.cloneSource.y - pt.py,
+      };
+      stampClone(pt.px, pt.py, state.drag.offsetX, state.drag.offsetY);
+      return;
+    }
+
+    if (state.tool === 'brush' || state.tool === 'eraser' || state.tool === 'erase_auto') {
       state.drag = { type: state.tool, lastX: pt.px, lastY: pt.py };
-      strokePaint(pt.px, pt.py, pt.px, pt.py);
+      strokeLayer(state.tool, pt.px, pt.py, pt.px, pt.py);
       return;
     }
 
@@ -747,9 +1078,11 @@ function bindEvents() {
         originalText: '',
         translatedText: '',
         status: 'pending',
+        preset: 'dialogue',
         writingMode: 'vertical',
         fontSize: 22,
         strokeWidth: 3,
+        rotation: 0,
       };
       page.boxes.push(newBox);
       state.selectedBoxId = id;
@@ -758,13 +1091,10 @@ function bindEvents() {
       return;
     }
 
-    // select 模式：检查是否命中当前框缩放角，或命中任意框移动
     const boxes = page.boxes || [];
     for (let i = boxes.length - 1; i >= 0; i--) {
       const b = boxes[i];
-      const handleX = b.x + b.w;
-      const handleY = b.y + b.h;
-      if (b.id === state.selectedBoxId && Math.abs(pt.nx - handleX) < 0.03 && Math.abs(pt.ny - handleY) < 0.03) {
+      if (b.id === state.selectedBoxId && Math.abs(pt.nx - (b.x + b.w)) < 0.03 && Math.abs(pt.ny - (b.y + b.h)) < 0.03) {
         state.drag = { type: 'resize', box: b };
         return;
       }
@@ -786,8 +1116,10 @@ function bindEvents() {
     const pt = getCanvasPoint(e);
     const d = state.drag;
 
-    if (d.type === 'brush' || d.type === 'eraser') {
-      strokePaint(d.lastX, d.lastY, pt.px, pt.py);
+    if (d.type === 'clone') {
+      stampClone(pt.px, pt.py, d.offsetX, d.offsetY);
+    } else if (d.type === 'brush' || d.type === 'eraser' || d.type === 'erase_auto') {
+      strokeLayer(d.type, d.lastX, d.lastY, pt.px, pt.py);
       d.lastX = pt.px;
       d.lastY = pt.py;
     } else if (d.type === 'move') {
@@ -803,7 +1135,9 @@ function bindEvents() {
       d.box.y = Math.min(d.startY, pt.ny);
       d.box.w = Math.max(0.01, Math.abs(pt.nx - d.startX));
       d.box.h = Math.max(0.01, Math.abs(pt.ny - d.startY));
-      d.box.writingMode = d.box.h > d.box.w * 1.15 ? 'vertical' : 'horizontal';
+      const realW = d.box.w * state.rawImg.naturalWidth;
+      const realH = d.box.h * state.rawImg.naturalHeight;
+      d.box.writingMode = realH >= realW * 0.85 ? 'vertical' : 'horizontal';
       renderCanvas();
     }
   });
@@ -816,30 +1150,51 @@ function bindEvents() {
       renderBoxList();
       renderPageList();
     }
-    if (finished.type === 'brush' || finished.type === 'eraser') {
-      await flushPaintLayer();
+    if (['brush', 'eraser', 'erase_auto', 'clone'].includes(finished.type)) {
+      await flushDirtyLayers();
     }
   });
 }
 
-function strokePaint(x1, y1, x2, y2) {
+function stampClone(tx, ty, offsetX, offsetY) {
+  const r = state.brushSize / 2;
+  const sx = tx + offsetX;
+  const sy = ty + offsetY;
   paintCtx.save();
-  paintCtx.lineCap = 'round';
-  paintCtx.lineJoin = 'round';
-  paintCtx.lineWidth = state.brushSize;
-  if (state.tool === 'eraser') {
-    paintCtx.globalCompositeOperation = 'destination-out';
-    paintCtx.strokeStyle = 'rgba(0,0,0,1)';
-  } else {
-    paintCtx.globalCompositeOperation = 'source-over';
-    paintCtx.strokeStyle = state.brushColor;
-  }
   paintCtx.beginPath();
-  paintCtx.moveTo(x1, y1);
-  paintCtx.lineTo(x2, y2);
-  paintCtx.stroke();
+  paintCtx.arc(tx, ty, r, 0, Math.PI * 2);
+  paintCtx.clip();
+  paintCtx.drawImage(
+    state.rawImg,
+    sx - r, sy - r, r * 2, r * 2,
+    tx - r, ty - r, r * 2, r * 2
+  );
   paintCtx.restore();
   state.dirtyPaint = true;
+  renderCanvas();
+}
+
+function strokeLayer(mode, x1, y1, x2, y2) {
+  const targetCtx = mode === 'erase_auto' ? autoCtx : paintCtx;
+  targetCtx.save();
+  targetCtx.lineCap = 'round';
+  targetCtx.lineJoin = 'round';
+  targetCtx.lineWidth = state.brushSize;
+  if (mode === 'eraser' || mode === 'erase_auto') {
+    targetCtx.globalCompositeOperation = 'destination-out';
+    targetCtx.strokeStyle = 'rgba(0,0,0,1)';
+  } else {
+    targetCtx.globalCompositeOperation = 'source-over';
+    targetCtx.strokeStyle = state.brushColor;
+  }
+  targetCtx.beginPath();
+  targetCtx.moveTo(x1, y1);
+  targetCtx.lineTo(x2, y2);
+  targetCtx.stroke();
+  targetCtx.restore();
+
+  if (mode === 'erase_auto') state.dirtyAuto = true;
+  else state.dirtyPaint = true;
   renderCanvas();
 }
 

@@ -1,50 +1,43 @@
-# Open Translator (MVP v0.1)
+# Open Translator (v0.2 混合架构版)
 
-贴近原生汉化组工作流的轻量级漫画/本子翻译工作台。专为低配电脑（4GB 内存、核显、触控屏）设计，**零外部 npm 依赖、零前端构建步骤**，后端优先对接 DeepSeek OCR 与对话 API，并预留了本地/手机算力节点 Provider 扩展接口。
+贴近原生汉化组工作流的轻量级漫画/本子翻译工作台。专为 **4GB 内存 PC + 手机 Termux 分布式算力** 设计：
 
-## 核心工作流
-
-1. **图源导入**：支持批量导入 PNG / JPEG / WebP 漫画页，按非破坏性目录保存在 `projects/` 下。
-2. **云端 OCR 与坐标落框**：调用 `POST https://api.deepseek.com/v1/tools/ocr`，自动解析 `<｜ref｜>` 与 `0–1000` 归一化 `<｜box｜>` 坐标，并按日漫阅读习惯（右上 → 左下）自动排号。
-3. **画布精修与触控涂白**：支持鼠标与 10 点触控屏拖拽/缩放框体、补画漏检框、边缘采样一键自动涂白，以及非破坏性修图笔刷/橡皮擦。
-4. **汉化组翻校双栏**：内置角色术语表（Glossary），支持整页带上下文 AI 初翻，逐条管理翻校状态（待翻 / 初翻 / 已校 / 存疑）与校对备注。
-5. **实时嵌字与导出**：Canvas 分层渲染（原图层 / 涂白修补层 / 嵌字排版层），支持竖排/横排切换、描边与自适应字号，一键按原图分辨率导出成品 PNG。
+- **PC 端（零 npm 依赖 + 原生 Canvas 前端）**：仅占 ~150MB 内存，负责图源管理、气泡编号拼图、双修补层精修（含网点**仿制图章**与触控笔刷）、汉化组翻校双栏与竖排**纵中横（`！？`）**嵌字导出。
+- **手机 Termux 节点（`worker/`）**：运行 `comic-text-detector` ONNX（切气泡 + 像素级文字掩码）与分级局部 `LaMa` 背景修补（纯白气泡像素掩码无损填白，渐变/网点/拟声词局部裁切修补），通过 USB `adb forward` 直连电脑。
+- **云端拼图 OCR + 翻校**：把切好的气泡加上留白排成 1 张纯白底 `[#1] [#2]...` 编号拼图发给 DeepSeek OCR，彻底解决整页密集分镜下的单框退化与复读循环，单页仍仅计 1 张费用。
 
 ## 快速启动
 
-环境要求：Node.js 18.18+（推荐 Node 24）。无需执行 `npm install`。
+### 1. 电脑端（Node 18.18+ / Node 24，无需 `npm install`）
 
 ```bash
-# 1. 可选：复制环境变量文件并填入你的 DEEPSEEK_API_KEY
-cp .env.example .env
-
-# 2. 启动本地工作台（也可不配 .env，直接在网页「设置」里填 Key）
+cp .env.example .env   # 可选：填入 DEEPSEEK_API_KEY，也可直接在网页「设置」填写
 npm start
 ```
 
-启动后浏览器访问 `http://127.0.0.1:3210`。
+打开 `http://127.0.0.1:3210`。
 
-## 先用 CLI 实测 DeepSeek OCR 出框效果
-
-想先对比 `text_recognition` 与 `rich_layout_recognition` 两档在真实漫画图上的识别与切框差异：
+### 2. 手机 Termux 算力节点（详见 `worker/README_TERMUX.md`）
 
 ```bash
-DEEPSEEK_API_KEY=sk-你的Key npm run verify-ocr -- ./path/to/manga-page.jpg
+# 手机 Termux 内
+cd open-translator/worker
+python download_models.py   # 下载 comictextdetector.pt.onnx 与 lama_large_512px.onnx
+python server.py
+
+# 电脑终端（USB 直连）
+adb forward tcp:8765 tcp:8765
 ```
 
-## 运行自动化测试
+## 推荐汉化流程
+
+1. **导入图源** → 点 **「1. 手机切框 (CTD)」** 获取气泡框与像素级文字掩码；必要时手动画框补选拟声词。
+2. 点 **「2. 拼图 OCR」** → 自动生成白底编号拼图并回填每条气泡的日文原文。
+3. 点 **「3. 手机修图 (LaMa)」** → 生成独立的 `AI 修补层`；若网点区有局部糊块，切 **「擦 AI 修图」** 或用 **「仿制图章」**（Alt+点击或触控设取样点）从旁边吸取网点刷平。
+4. 在右侧配置术语表 → 点 **「4. AI 初翻」** 并逐条校对、切换样式预设（对话 / 独白 / 爆发 / 拟声）与自动适框字号 → 点 **「5. 导出 PNG」**。
+
+## 运行测试
 
 ```bash
 npm test
-```
-
-## 推送到你的 GitHub 仓库
-
-```bash
-git init
-git add .
-git commit -m "feat: initial Open Translator MVP (DeepSeek OCR + fansub canvas)"
-git branch -M main
-git remote add origin https://github.com/你的用户名/open-translator.git
-git push -u origin main
 ```
