@@ -8,3 +8,4 @@ worker/__pycache__/
 *.log
 .DS_Store
 Thumbs.db
+worker/.venv/
