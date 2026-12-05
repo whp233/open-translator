@@ -221,7 +221,75 @@ class VisionEngine:
                         "h": round(float(bh) / h, 4),
                         "confidence": round(float(raw_scores[idx]), 3),
                     })
+
+        # 用像素文字掩码做两个精修（修密集页精度）：
+        # B) 掩码覆盖率极低的框 → 大概率图案误检（眼睛/饰品/脸），剔除
+        # A) 高瘦框 → CTD 把纵向堆叠的多个气泡并成一框，按掩码行空隙拆回独立气泡
+        boxes = self._refine_boxes_with_mask(boxes, full_mask, w, h)
         return boxes, full_mask
+
+    def _refine_boxes_with_mask(self, boxes, mask, w, h):
+        refined = []
+        for b in boxes:
+            x1 = max(0, int(round(b["x"] * w)))
+            y1 = max(0, int(round(b["y"] * h)))
+            x2 = min(w, x1 + max(1, int(round(b["w"] * w))))
+            y2 = min(h, y1 + max(1, int(round(b["h"] * h))))
+            roi = mask[y1:y2, x1:x2]
+            if roi.size == 0:
+                continue
+            cov = float(np.count_nonzero(roi > 127)) / float(roi.size)
+            if cov < 0.02:
+                continue  # 图案误检
+
+            bw_px, bh_px = x2 - x1, y2 - y1
+            if bh_px >= 240 and bh_px >= 3.5 * bw_px:
+                segs = self._split_tall_by_row_gaps(roi)
+                if segs and len(segs) >= 2:
+                    for (sy1, sy2) in segs:
+                        ny1 = max(0.0, (y1 + sy1 - 4) / h)
+                        ny2 = min(float(h), y1 + sy2 + 4)
+                        if ny2 - ny1 < 24:
+                            continue
+                        refined.append({
+                            "x": b["x"], "w": b["w"],
+                            "y": round(ny1 / h, 4),
+                            "h": round((ny2 - ny1) / h, 4),
+                            "confidence": b["confidence"],
+                        })
+                    continue
+            refined.append(b)
+        return refined
+
+    @staticmethod
+    def _split_tall_by_row_gaps(roi, min_gap=20, min_seg=40):
+        """在掩码行覆盖率的空隙处把纵向堆叠文本切成段；空隙不足则返回 None。"""
+        row_cov = (roi > 127).sum(axis=1)
+        thresh = max(1, int(roi.shape[1] * 0.03))
+        in_text = row_cov > thresh
+        runs = []
+        start = None
+        for y, t in enumerate(in_text):
+            if t and start is None:
+                start = y
+            elif not t and start is not None:
+                runs.append([start, y])
+                start = None
+        if start is not None:
+            runs.append([start, len(in_text)])
+        if not runs:
+            return None
+        # 相邻段空隙不足 min_gap 则并回同一段
+        merged = []
+        for r in runs:
+            if merged and r[0] - merged[-1][1] < min_gap:
+                merged[-1][1] = r[1]
+            else:
+                merged.append(r)
+        merged = [r for r in merged if r[1] - r[0] >= min_seg]
+        if len(merged) < 2:
+            return None
+        return [(r[0], r[1]) for r in merged]
 
     def _detect_fallback_opencv(self, img_rgb: np.ndarray):
         h, w = img_rgb.shape[:2]
@@ -385,6 +453,45 @@ class VisionEngine:
             out = np.clip(out, 0, 255).astype(np.uint8)
         return cv2.resize(out, (cw, ch), interpolation=cv2.INTER_CUBIC)
 
+    # -------------------- 3. 逐泡裁切（供云端单泡 OCR，归属零歧义） --------------------
+    def crops(self, img_rgb: np.ndarray, boxes: list, pad_ratio=0.16, min_side=64, max_side=520):
+        h, w = img_rgb.shape[:2]
+        results = []
+        for idx, b in enumerate(boxes):
+            bw = float(b.get("w", 0)) * w
+            bh = float(b.get("h", 0)) * h
+            pad_x = max(16, int(round(bw * pad_ratio)))
+            pad_y = max(16, int(round(bh * pad_ratio)))
+            x1 = max(0, int(round(float(b.get("x", 0)) * w)) - pad_x)
+            y1 = max(0, int(round(float(b.get("y", 0)) * h)) - pad_y)
+            x2 = min(w, int(round((float(b.get("x", 0)) + float(b.get("w", 0))) * w)) + pad_x)
+            y2 = min(h, int(round((float(b.get("y", 0)) + float(b.get("h", 0))) * h)) + pad_y)
+            if x2 - x1 < 8 or y2 - y1 < 8:
+                results.append({"index": idx, "dataUrl": "", "width": 0, "height": 0})
+                continue
+            crop = img_rgb[y1:y2, x1:x2]
+            scale = 1.0
+            if min(crop.shape[:2]) < min_side:
+                scale = 2.0
+            if max(crop.shape[:2]) * scale > max_side:
+                scale = max_side / max(crop.shape[:2])
+            if scale != 1.0:
+                nw_px = max(8, int(round(crop.shape[1] * scale)))
+                nh_px = max(8, int(round(crop.shape[0] * scale)))
+                interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+                crop = cv2.resize(crop, (nw_px, nh_px), interpolation=interp)
+            ok, buf = cv2.imencode(".png", cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
+            if not ok:
+                results.append({"index": idx, "dataUrl": "", "width": 0, "height": 0})
+                continue
+            results.append({
+                "index": idx,
+                "dataUrl": "data:image/png;base64," + base64.b64encode(buf).decode("ascii"),
+                "width": int(crop.shape[1]),
+                "height": int(crop.shape[0]),
+            })
+        return results
+
 
 def sort_manga_boxes(boxes, img_w, img_h):
     def key_fn(b):
@@ -496,6 +603,15 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     dilate_px=int(body.get("dilatePx", 4)),
                 )
                 return self._send_json(200, result)
+
+            if self.path == "/crops":
+                img_rgb = decode_data_url_to_rgb(body["imageBase64"])
+                crops = ENGINE.crops(
+                    img_rgb,
+                    boxes=body.get("boxes", []),
+                    pad_ratio=float(body.get("padRatio", 0.16)),
+                )
+                return self._send_json(200, {"crops": crops})
 
             return self._send_json(404, {"error": "Not Found"})
         except Exception as exc:

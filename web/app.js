@@ -787,8 +787,32 @@ function bindEvents() {
     const page = currentPage();
     if (!page || !page.boxes.length) return setStatus('请先用「1. 本地切框」或「手动画框」框出气泡');
     els.collageOcrBtn.disabled = true;
-    setStatus('正在生成白底编号气泡拼图并调用云端 OCR...');
+    setStatus('正在逐泡裁切并调用云端 OCR（一个气泡一次请求，杜绝跨泡串扰）...');
     try {
+      // 优先逐泡 OCR：归属零歧义
+      try {
+        const res = await api('/api/ocr-bubbles', {
+          method: 'POST',
+          body: JSON.stringify({
+            projectId: state.project.id,
+            pageId: page.id,
+            baseUrl: state.settings.baseUrl,
+            workerUrl: state.settings.workerUrl,
+          }),
+        });
+        let filled = 0;
+        for (const b of page.boxes) if (b.originalText && b.originalText.trim()) filled++;
+        page.ocrRawText = res.page?.ocrRawText || '';
+        els.rawOcrOutput.textContent = page.ocrRawText || '（空返回）';
+        renderBoxList();
+        await saveProjectNow();
+        setStatus(`逐泡 OCR 完成：${res.filled}/${res.total} 个气泡有原文（未识别的框多为图案误检，可直接删框）`);
+        return;
+      } catch (bubbleErr) {
+        // 视觉节点不在线时回退拼图模式
+        setStatus(`逐泡 OCR 不可用（${bubbleErr.message}），回退拼图模式...`);
+      }
+
       const collage = buildBubbleCollage(page.boxes);
       const res = await api('/api/ocr-collage', {
         method: 'POST',
@@ -813,7 +837,7 @@ function bindEvents() {
       await saveProjectNow();
       setStatus(`拼图 OCR 完成：已回填 ${filled}/${page.boxes.length} 个气泡原文`);
     } catch (err) {
-      setStatus(`拼图 OCR 失败: ${err.message}`);
+      setStatus(`OCR 失败: ${err.message}`);
     } finally {
       els.collageOcrBtn.disabled = false;
     }

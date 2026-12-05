@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeOcr } from './ocr/provider.js';
-import { guessMimeType, runDeepSeekOcr } from './ocr/deepseek-ocr.js';
+import { guessMimeType, runDeepSeekOcr, ocrSingleImage } from './ocr/deepseek-ocr.js';
 import { parseCollageOcrText } from './ocr/collage.js';
 import { translateMangaBoxes, extractWorkGlossary } from './translate/deepseek-chat.js';
 import { checkWorkerHealth, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
@@ -273,6 +273,88 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
           rawText: ocrRes.rawText,
           items: mapped,
           usage: ocrRes.usage,
+        });
+      }
+
+      // 9b. 逐泡 OCR（根治拼图跨节归属串扰：一个气泡一次请求，按框序号确定性映射）
+      if (method === 'POST' && path === '/api/ocr-bubbles') {
+        const body = await readJsonBody(req);
+        const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
+        const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
+        const workerUrl = (body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765').replace(/\/$/, '');
+
+        const project = await store.getProject(body.projectId);
+        const page = project.pages.find((p) => p.id === body.pageId);
+        if (!page) return sendJson(res, 404, { error: '页面不存在' });
+        const boxes = (page.boxes || []);
+        if (!boxes.length) return sendJson(res, 400, { error: '本页没有气泡框，请先本地切框或手动画框' });
+
+        const imgBuffer = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
+        const mime = guessMimeType(page.rawFile || page.originalFilename || 'x.jpg');
+        const cropsRes = await fetch(`${workerUrl}/crops`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageBase64: `data:${mime};base64,${imgBuffer.toString('base64')}`,
+            boxes: boxes.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
+          }),
+          signal: AbortSignal.timeout(60000),
+        });
+        if (!cropsRes.ok) {
+          const errText = await cropsRes.text().catch(() => '');
+          return sendJson(res, 502, { error: `视觉节点裁切失败 (HTTP ${cropsRes.status}): ${errText.slice(0, 200)}` });
+        }
+        const { crops } = await cropsRes.json();
+
+        // 并发 3 逐泡 OCR：text_recognition 优先，空结果补 rich_layout_recognition
+        const results = new Array(boxes.length).fill(null);
+        let nextIdx = 0;
+        const totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+        async function poolWorker() {
+          while (nextIdx < boxes.length) {
+            const idx = nextIdx++;
+            const crop = crops.find((c) => c.index === idx);
+            if (!crop || !crop.dataUrl) { results[idx] = { text: '', via: 'skip' }; continue; }
+            const buf = Buffer.from(crop.dataUrl.split(',')[1], 'base64');
+            try {
+              let via = 'text';
+              let out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
+              if (!out.text) {
+                const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
+                if (rich.text) { out = rich; via = 'rich'; }
+              }
+              if (out.usage) {
+                totalUsage.prompt_tokens += out.usage.prompt_tokens || 0;
+                totalUsage.completion_tokens += out.usage.completion_tokens || 0;
+                totalUsage.total_tokens += out.usage.total_tokens || 0;
+              }
+              results[idx] = { text: out.text, via };
+            } catch (err) {
+              results[idx] = { text: '', via: 'error', error: String(err.message || err) };
+            }
+          }
+        }
+        await Promise.all([poolWorker(), poolWorker(), poolWorker()]);
+
+        let filled = 0;
+        const rawParts = [];
+        for (let idx = 0; idx < boxes.length; idx++) {
+          const r = results[idx];
+          if (r && r.text) {
+            if (!boxes[idx].originalText) filled++;
+            boxes[idx].originalText = r.text;
+            rawParts.push(`=== BUBBLE ${boxes[idx].order || idx + 1} ===\n${r.text}`);
+          } else {
+            rawParts.push(`=== BUBBLE ${boxes[idx].order || idx + 1} ===\n(未识别: ${r?.via || 'unknown'})`);
+          }
+        }
+        page.ocrRawText = rawParts.join('\n\n');
+        await store.saveProject(project);
+        return sendJson(res, 200, {
+          filled,
+          total: boxes.length,
+          page,
+          usage: totalUsage.total_tokens ? totalUsage : null,
         });
       }
 

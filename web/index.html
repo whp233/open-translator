@@ -21,7 +21,7 @@
         <input id="imageUploadInput" type="file" accept="image/*" multiple hidden />
       </label>
       <button id="detectWorkerBtn" class="btn-primary" title="调用手机 Termux CTD 切气泡并生成像素文字掩码">1. 本地切框 (CTD)</button>
-      <button id="collageOcrBtn" class="btn-primary" title="将气泡裁切拼成白底编号拼图发云端 OCR，彻底防复读">2. 拼图 OCR</button>
+      <button id="collageOcrBtn" class="btn-primary" title="逐泡裁切单发云端 OCR（防串扰），视觉节点不在线时回退编号拼图">2. 逐泡 OCR</button>
       <button id="inpaintWorkerBtn" class="btn-secondary" title="调用手机分级修图：纯白气泡无损填白 + 复杂网点局部 LaMa">3. 本地修图 (LaMa)</button>
       <button id="translatePageBtn" class="btn-primary">4. AI 初翻</button>
       <button id="exportPngBtn" class="btn-accent">5. 导出 PNG</button>

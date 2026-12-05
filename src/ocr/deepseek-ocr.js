@@ -140,6 +140,73 @@ export function sortMangaReadingOrder(boxes) {
 }
 
 /**
+ * 单张气泡裁切图的轻量 OCR：purpose=text_recognition 优先，返回空时由调用方补 rich。
+ * 输出已剥除 <｜ref｜>/<｜box｜> 标记，只剩纯文本。
+ */
+export async function ocrSingleImage({
+  buffer,
+  filename = 'crop.png',
+  apiKey,
+  baseUrl = DEFAULT_BASE_URL,
+  purpose = 'text_recognition',
+  timeoutMs = 120000,
+}) {
+  if (!apiKey) throw new Error('缺少 DEEPSEEK_API_KEY');
+  const endpoint = `${baseUrl.replace(/\/$/, '')}/v1/tools/ocr`;
+  const form = new FormData();
+  form.append('purpose', purpose);
+  form.append('file', new Blob([buffer], { type: guessMimeType(filename) }), basename(filename));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: controller.signal,
+    });
+    const rawBody = (await res.text()).trim();
+    let payload;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      throw new Error(`OCR API 返回非 JSON (HTTP ${res.status}): ${rawBody.slice(0, 200)}`);
+    }
+    if (!res.ok || payload?.error) {
+      throw new Error(`OCR 请求失败: ${payload?.error?.message || `HTTP ${res.status}`}`);
+    }
+    const pageText = Array.isArray(payload.pages) ? (payload.pages[0]?.text || '') : '';
+    let clean = String(pageText)
+      .replace(/<[｜|]ref[｜|]>/g, '')
+      .replace(/<[｜|]\/ref[｜|]>/g, '')
+      .replace(/<[｜|]box[｜|]>\s*[\s\S]*?<[｜|]\/box[｜|]>/g, '')
+      .trim();
+    // 图案/线条裁切易诱发 HTML 表格幻觉（<table>…None…</table>），整块剔除
+    if (/<table[\s>]/i.test(clean)) {
+      clean = clean
+        .replace(/<table[\s\S]*?<\/table>/gi, '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\bNone\b/gi, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+    }
+    // rich_layout 的结构标签（text/image/table 等）剥除后只剩标签词的，视为空
+    if (purpose === 'rich_layout_recognition') {
+      clean = clean
+        .replace(/^(?:text|image|title|sub_title|table|equation|caption|footnote|header|footer)\b[ \t:：]*/gim, '')
+        .replace(/\bimage\b/gi, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+      if (/^(?:text|image|title|sub_title|table|equation|caption|footnote|header|footer)$/i.test(clean)) clean = '';
+    }
+    return { text: clean, usage: payload.usage || null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * 调用 DeepSeek 官方 OCR API: POST /v1/tools/ocr
  */
 export async function runDeepSeekOcr({
