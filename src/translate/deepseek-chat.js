@@ -13,6 +13,8 @@ function extractJsonObject(text) {
  */
 export async function translateMangaBoxes({
   boxes,
+  targetIds = null,
+  prevContext = [],
   glossary = [],
   workContext = '',
   projectName = '',
@@ -27,7 +29,9 @@ export async function translateMangaBoxes({
   if (!apiKey) {
     throw new Error('缺少 DEEPSEEK_API_KEY，请在 .env 或界面「设置」中填入 API Key。');
   }
-  const activeBoxes = (boxes || []).filter((b) => String(b.originalText || '').trim().length > 0);
+  const allBoxes = (boxes || []).filter((b) => String(b.originalText || '').trim().length > 0);
+  const targetSet = Array.isArray(targetIds) && targetIds.length ? new Set(targetIds.map(String)) : null;
+  const activeBoxes = targetSet ? allBoxes.filter((b) => targetSet.has(String(b.id))) : allBoxes;
   if (activeBoxes.length === 0) {
     return { translations: [], usage: null };
   }
@@ -46,7 +50,7 @@ export async function translateMangaBoxes({
       ? `【作品与世界观背景】${contextHint}。请主动调用你对这部作品（游戏/动漫/轻小说）的世界知识，严格使用角色、阵营、地点与技能的官方中文译名（例如《明日方舟 / Arknights》中 Mudrock / マドロック 必须译为「泥岩」，严禁生硬音译为“马德洛克”），并贴合原作角色性格与口癖。`
       : '请结合台词与常见 ACG 作品世界知识，若能识别出具体原作与角色，优先采用官方中文译名，避免生硬音译。',
     '要求：',
-    '1. 结合整页上下气泡语境补全省略主语，避免生硬机翻腔。',
+    '1. 结合前页剧情与整页上下气泡语境补全省略主语，保持人称、称呼和语气连贯，避免生硬机翻腔。',
     '2. 严格遵守用户提供的角色术语表与称呼设定（术语表优先级高于通用译名）。',
     '3. 译文尽量精炼，适配漫画气泡排版；拟声词/拟态词可译为自然中文拟声词。',
     '4. translations 数组必须与输入 bubbles 数组逐项一一对应、顺序完全一致，数量相等，不得合并、拆分、跳过或调换任何条目。',
@@ -59,6 +63,10 @@ export async function translateMangaBoxes({
   const inputPayload = {
     workContext: contextHint || '未指定',
     glossary: glossaryBlock,
+    previousPagesSummary: Array.isArray(prevContext) && prevContext.length ? prevContext : undefined,
+    pageFullLinesContext: targetSet
+      ? allBoxes.map((b) => ({ order: b.order, original: b.originalText, currentTranslation: b.translatedText || '' }))
+      : undefined,
     bubbles: activeBoxes.map((b) => ({
       id: b.id,
       order: b.order,
@@ -71,28 +79,47 @@ export async function translateMangaBoxes({
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.3,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          {
-            role: 'user',
-            content: `请翻译以下按阅读顺序排列的漫画气泡台词：\n${JSON.stringify(inputPayload, null, 2)}`,
-          },
-        ],
-      }),
-      signal: controller.signal,
+    let res;
+    let rawBody = '';
+    const reqBody = JSON.stringify({
+      model,
+      temperature: 0.3,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: `请翻译以下按阅读顺序排列的漫画气泡台词：\n${JSON.stringify(inputPayload, null, 2)}`,
+        },
+      ],
     });
-
-    const rawBody = await res.text();
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      try {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: reqBody,
+          signal: controller.signal,
+        });
+        rawBody = await res.text();
+        if (res.status === 429 || (res.status >= 500 && res.status <= 504)) {
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, (attempt + 1) * 1000 + Math.random() * 400));
+            continue;
+          }
+        }
+        break;
+      } catch (err) {
+        if (attempt < 2 && err.name !== 'AbortError') {
+          await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
+          continue;
+        }
+        throw err;
+      }
+    }
     let data;
     try {
       data = JSON.parse(rawBody);

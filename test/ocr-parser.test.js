@@ -127,3 +127,81 @@ test('parseCollageOcrText 兼容 HTML <table> 误识别输出与 === BUBBLE N ==
   assert.equal(r2[1].text, '不安で眠れない？');
   assert.equal(r2[2].text, '…わかった。');
 });
+
+test('HTTP Server 工程重命名、页面排序/删除、静态资源与并发锁', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'open-translator-v2-'));
+  const server = createAppServer({ projectsDir: dir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+
+  try {
+    const { project } = await fetch(`${base}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '初始工程' }),
+    }).then((r) => r.json());
+
+    const renamed = await fetch(`${base}/api/projects/${project.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '泥岩汉化测试' }),
+    }).then((r) => r.json());
+    assert.equal(renamed.project.name, '泥岩汉化测试');
+
+    const p1 = (await fetch(`${base}/api/projects/${project.id}/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: 'p1.png', dataUrl: tinyPng, width: 100, height: 100 }),
+    }).then((r) => r.json())).page;
+
+    const p2 = (await fetch(`${base}/api/projects/${project.id}/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: 'p2.png', dataUrl: tinyPng, width: 100, height: 100 }),
+    }).then((r) => r.json())).page;
+
+    const reordered = await fetch(`${base}/api/projects/${project.id}/pages/order`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pageIds: [p2.id, p1.id] }),
+    }).then((r) => r.json());
+    assert.deepEqual(reordered.project.pages.map((p) => p.id), [p2.id, p1.id]);
+
+    // 并发写入图层不应损坏或丢失彼此
+    await Promise.all([
+      fetch(`${base}/api/projects/${project.id}/pages/${p1.id}/paint`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl: tinyPng }),
+      }),
+      fetch(`${base}/api/projects/${project.id}/pages/${p2.id}/auto-inpaint`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl: tinyPng }),
+      }),
+    ]);
+
+    const afterConcurrent = await fetch(`${base}/api/projects/${project.id}`).then((r) => r.json());
+    const foundP1 = afterConcurrent.project.pages.find((p) => p.id === p1.id);
+    const foundP2 = afterConcurrent.project.pages.find((p) => p.id === p2.id);
+    assert.ok(foundP1.paintFile);
+    assert.ok(foundP2.autoInpaintFile);
+
+    const delRes = await fetch(`${base}/api/projects/${project.id}/pages/${p1.id}`, {
+      method: 'DELETE',
+    }).then((r) => r.json());
+    assert.equal(delRes.project.pages.length, 1);
+    assert.equal(delRes.project.pages[0].id, p2.id);
+
+    // 静态模块加载与路径遍历拦截
+    const jsRes = await fetch(`${base}/js/canvas-engine.js`);
+    assert.equal(jsRes.status, 200);
+    const traversal = await fetch(`${base}/../package.json`);
+    assert.ok(traversal.status === 403 || traversal.status === 404);
+  } finally {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

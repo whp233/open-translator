@@ -44,9 +44,9 @@ export async function checkWorkerHealth(workerUrl) {
 export async function detectWithWorker({
   workerUrl,
   imageBase64,
-  confThreshold = 0.4,
-  maskDilate = 5,
-  denoiseScreentone = true,
+  confThreshold = 0.38,
+  maskDilate = 3,
+  denoiseScreentone = false,
 }) {
   return callWorker(workerUrl, '/detect', {
     method: 'POST',
@@ -61,7 +61,7 @@ export async function inpaintWithWorker({
   maskBase64 = '',
   boxes = [],
   padPx = 96,
-  dilatePx = 4,
+  dilatePx = 2,
 }) {
   return callWorker(workerUrl, '/inpaint', {
     method: 'POST',

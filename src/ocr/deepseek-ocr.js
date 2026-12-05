@@ -153,20 +153,38 @@ export async function ocrSingleImage({
 }) {
   if (!apiKey) throw new Error('缺少 DEEPSEEK_API_KEY');
   const endpoint = `${baseUrl.replace(/\/$/, '')}/v1/tools/ocr`;
-  const form = new FormData();
-  form.append('purpose', purpose);
-  form.append('file', new Blob([buffer], { type: guessMimeType(filename) }), basename(filename));
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-      signal: controller.signal,
-    });
-    const rawBody = (await res.text()).trim();
+    let res;
+    let rawBody = '';
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      const form = new FormData();
+      form.append('purpose', purpose);
+      form.append('file', new Blob([buffer], { type: guessMimeType(filename) }), basename(filename));
+      try {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}` },
+          body: form,
+          signal: controller.signal,
+        });
+        rawBody = (await res.text()).trim();
+        if (res.status === 429 || (res.status >= 500 && res.status <= 504)) {
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, (attempt + 1) * 900 + Math.random() * 400));
+            continue;
+          }
+        }
+        break;
+      } catch (err) {
+        if (attempt < 2 && err.name !== 'AbortError') {
+          await new Promise((r) => setTimeout(r, (attempt + 1) * 900));
+          continue;
+        }
+        throw err;
+      }
+    }
     let payload;
     try {
       payload = JSON.parse(rawBody);
@@ -228,13 +246,13 @@ export async function ocrSingleImage({
       }
       clean = folded.join('\n');
     }
-    // 非中日英字符为主的行（高棉文/泰文/阿拉伯文等即为模型幻觉）剔除
+    // 非中日英字符为主的行（高棉文/泰文/阿拉伯文等即为模型幻觉）剔除；保留日漫常见标点与符号（… — ♥ ♡ ♪ ★）
     clean = clean
       .split('\n')
       .filter((ln) => {
         const chars = [...ln.replace(/\s+/g, '')];
         if (!chars.length) return true;
-        const normal = chars.filter((ch) => /[ -~　-ヿ㐀-鿿＀-￯]/.test(ch)).length;
+        const normal = chars.filter((ch) => /[ -~\u2000-\u206F\u2190-\u21FF\u2500-\u26FF　-ヿ㐀-鿿＀-￯]/.test(ch)).length;
         return normal / chars.length >= 0.5;
       })
       .join('\n')

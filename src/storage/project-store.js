@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, writeFile, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile, stat } from 'node:fs/promises';
 import { join, resolve, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -16,6 +16,21 @@ function extFromMime(mime) {
 export class ProjectStore {
   constructor(rootDir) {
     this.rootDir = resolve(rootDir);
+    this._locks = new Map();
+  }
+
+  async _withLock(key, fn) {
+    const prev = this._locks.get(key) || Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.catch(() => {});
+    this._locks.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (this._locks.get(key) === tail) {
+        this._locks.delete(key);
+      }
+    }
   }
 
   async ensureRoot() {
@@ -26,6 +41,23 @@ export class ProjectStore {
     const clean = safeId(projectId);
     if (!clean) throw new Error('无效的工程 ID');
     return join(this.rootDir, clean);
+  }
+
+  async _readProjectUnlocked(projectId) {
+    const metaPath = join(this.projectDir(projectId), 'project.json');
+    const raw = await readFile(metaPath, 'utf8');
+    return JSON.parse(raw);
+  }
+
+  async _writeProjectUnlocked(project) {
+    const dir = this.projectDir(project.id);
+    await mkdir(dir, { recursive: true });
+    project.updatedAt = new Date().toISOString();
+    const metaPath = join(dir, 'project.json');
+    const tmpPath = join(dir, `project.${randomUUID().slice(0, 8)}.tmp`);
+    await writeFile(tmpPath, JSON.stringify(project, null, 2), 'utf8');
+    await rename(tmpPath, metaPath);
+    return project;
   }
 
   async listProjects() {
@@ -61,33 +93,58 @@ export class ProjectStore {
 
     const project = {
       id,
-      name: String(name || '未命名漫画工程').trim(),
+      name: String(name || '未命名漫画工程').trim() || '未命名漫画工程',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+      workContext: '',
       glossary: [],
       stylePrompt: '',
+      sfxMode: 'translate',
       pages: [],
     };
-    await this.saveProject(project);
-    return project;
+    return this._withLock(id, () => this._writeProjectUnlocked(project));
   }
 
   async getProject(projectId) {
-    const metaPath = join(this.projectDir(projectId), 'project.json');
-    const raw = await readFile(metaPath, 'utf8');
-    return JSON.parse(raw);
+    return this._withLock(safeId(projectId), () => this._readProjectUnlocked(projectId));
   }
 
   async saveProject(project) {
-    const dir = this.projectDir(project.id);
-    await mkdir(dir, { recursive: true });
-    project.updatedAt = new Date().toISOString();
-    await writeFile(join(dir, 'project.json'), JSON.stringify(project, null, 2), 'utf8');
-    return project;
+    const id = safeId(project?.id);
+    if (!id) throw new Error('无效的工程 ID');
+    return this._withLock(id, () => this._writeProjectUnlocked({ ...project, id }));
+  }
+
+  async updateProject(projectId, mutator) {
+    const id = safeId(projectId);
+    if (!id) throw new Error('无效的工程 ID');
+    return this._withLock(id, async () => {
+      const project = await this._readProjectUnlocked(id);
+      const updated = (await mutator(project)) || project;
+      return this._writeProjectUnlocked(updated);
+    });
+  }
+
+  async renameProject(projectId, name) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) throw new Error('工程名称不能为空');
+    return this.updateProject(projectId, (project) => {
+      project.name = trimmed;
+    });
+  }
+
+  async deleteProject(projectId) {
+    const id = safeId(projectId);
+    if (!id) throw new Error('无效的工程 ID');
+    return this._withLock(id, async () => {
+      const dir = this.projectDir(id);
+      await stat(join(dir, 'project.json'));
+      await rm(dir, { recursive: true, force: true });
+      return { deleted: true, id };
+    });
   }
 
   async addPageFromDataUrl(projectId, { filename, dataUrl, width, height }) {
-    const project = await this.getProject(projectId);
     const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
     if (!match) {
       throw new Error('图片格式无效，需为 Base64 Data URL');
@@ -97,25 +154,73 @@ export class ProjectStore {
     const pageId = `p_${Date.now().toString(36)}_${randomUUID().slice(0, 4)}`;
     const ext = extFromMime(mime);
     const storedName = `${pageId}${ext}`;
-    const rawDir = join(this.projectDir(projectId), 'raw');
-    await mkdir(rawDir, { recursive: true });
-    await writeFile(join(rawDir, storedName), buffer);
 
-    const page = {
-      id: pageId,
-      originalFilename: basename(filename || storedName),
-      rawFile: storedName,
-      autoInpaintFile: null,
-      paintFile: null,
-      maskFile: null,
-      width: Number(width) || 0,
-      height: Number(height) || 0,
-      ocrRawText: '',
-      boxes: [],
-    };
-    project.pages.push(page);
-    await this.saveProject(project);
-    return page;
+    return this._withLock(safeId(projectId), async () => {
+      const project = await this._readProjectUnlocked(projectId);
+      const rawDir = join(this.projectDir(projectId), 'raw');
+      await mkdir(rawDir, { recursive: true });
+      await writeFile(join(rawDir, storedName), buffer);
+
+      const page = {
+        id: pageId,
+        originalFilename: basename(filename || storedName),
+        rawFile: storedName,
+        autoInpaintFile: null,
+        paintFile: null,
+        maskFile: null,
+        width: Number(width) || 0,
+        height: Number(height) || 0,
+        ocrRawText: '',
+        boxes: [],
+      };
+      project.pages.push(page);
+      await this._writeProjectUnlocked(project);
+      return page;
+    });
+  }
+
+  async deletePage(projectId, pageId) {
+    return this._withLock(safeId(projectId), async () => {
+      const project = await this._readProjectUnlocked(projectId);
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) throw new Error(`找不到页面: ${pageId}`);
+      const [page] = project.pages.splice(idx, 1);
+
+      const dir = this.projectDir(projectId);
+      const trashDir = join(dir, '.trash', `del_${safeId(pageId)}_${Date.now()}`);
+      await mkdir(trashDir, { recursive: true });
+      for (const [file, folder] of [
+        [page.rawFile, 'raw'],
+        [page.autoInpaintFile, 'auto'],
+        [page.paintFile, 'paint'],
+        [page.maskFile, 'mask'],
+      ]) {
+        if (!file) continue;
+        try {
+          await rename(join(dir, folder, file), join(trashDir, file));
+        } catch {
+          // 缺失则跳过
+        }
+      }
+      await this._writeProjectUnlocked(project);
+      return { deletedPageId: pageId, project };
+    });
+  }
+
+  async reorderPages(projectId, pageIds) {
+    return this.updateProject(projectId, (project) => {
+      const byId = new Map(project.pages.map((p) => [p.id, p]));
+      const next = [];
+      for (const pid of pageIds || []) {
+        const found = byId.get(pid);
+        if (found) {
+          next.push(found);
+          byId.delete(pid);
+        }
+      }
+      for (const rest of byId.values()) next.push(rest);
+      project.pages = next;
+    });
   }
 
   async saveLayerPng(projectId, pageId, layerType, dataUrl) {
@@ -127,22 +232,24 @@ export class ProjectStore {
     const cfg = mapping[layerType];
     if (!cfg) throw new Error(`不支持的图层类型: ${layerType}`);
 
-    const project = await this.getProject(projectId);
-    const page = project.pages.find((p) => p.id === pageId);
-    if (!page) throw new Error(`找不到页面: ${pageId}`);
-
     const match = String(dataUrl || '').match(/^data:image\/png;base64,(.+)$/);
     if (!match) throw new Error(`${layerType} 图层必须为 PNG Base64 Data URL`);
-
     const buffer = Buffer.from(match[1], 'base64');
-    const targetDir = join(this.projectDir(projectId), cfg.folder);
-    await mkdir(targetDir, { recursive: true });
-    const fileName = `${safeId(pageId)}_${cfg.suffix}.png`;
-    await writeFile(join(targetDir, fileName), buffer);
 
-    page[cfg.field] = fileName;
-    await this.saveProject(project);
-    return { [cfg.field]: fileName };
+    return this._withLock(safeId(projectId), async () => {
+      const project = await this._readProjectUnlocked(projectId);
+      const page = project.pages.find((p) => p.id === pageId);
+      if (!page) throw new Error(`找不到页面: ${pageId}`);
+
+      const targetDir = join(this.projectDir(projectId), cfg.folder);
+      await mkdir(targetDir, { recursive: true });
+      const fileName = `${safeId(pageId)}_${cfg.suffix}.png`;
+      await writeFile(join(targetDir, fileName), buffer);
+
+      page[cfg.field] = fileName;
+      await this._writeProjectUnlocked(project);
+      return { [cfg.field]: fileName };
+    });
   }
 
   async savePaintLayer(projectId, pageId, dataUrl) {
@@ -154,37 +261,39 @@ export class ProjectStore {
    * 原图 raw 保留；被清除的图层 PNG 先归档到 .trash/<pageId>_<ts>/ 再移除，可手工找回。
    */
   async resetPage(projectId, pageId) {
-    const project = await this.getProject(projectId);
-    const page = project.pages.find((p) => p.id === pageId);
-    if (!page) throw new Error(`找不到页面: ${pageId}`);
+    return this._withLock(safeId(projectId), async () => {
+      const project = await this._readProjectUnlocked(projectId);
+      const page = project.pages.find((p) => p.id === pageId);
+      if (!page) throw new Error(`找不到页面: ${pageId}`);
 
-    const dir = this.projectDir(projectId);
-    const trashDir = join(dir, '.trash', `${safeId(pageId)}_${Date.now()}`);
-    await mkdir(trashDir, { recursive: true });
+      const dir = this.projectDir(projectId);
+      const trashDir = join(dir, '.trash', `${safeId(pageId)}_${Date.now()}`);
+      await mkdir(trashDir, { recursive: true });
 
-    const layers = [
-      { file: page.autoInpaintFile, folder: 'auto' },
-      { file: page.paintFile, folder: 'paint' },
-      { file: page.maskFile, folder: 'mask' },
-    ];
-    const archived = [];
-    for (const { file, folder } of layers) {
-      if (!file) continue;
-      try {
-        await rename(join(dir, folder, file), join(trashDir, file));
-        archived.push(file);
-      } catch {
-        // 图层文件缺失则跳过
+      const layers = [
+        { file: page.autoInpaintFile, folder: 'auto' },
+        { file: page.paintFile, folder: 'paint' },
+        { file: page.maskFile, folder: 'mask' },
+      ];
+      const archived = [];
+      for (const { file, folder } of layers) {
+        if (!file) continue;
+        try {
+          await rename(join(dir, folder, file), join(trashDir, file));
+          archived.push(file);
+        } catch {
+          // 图层文件缺失则跳过
+        }
       }
-    }
 
-    page.boxes = [];
-    page.ocrRawText = '';
-    page.autoInpaintFile = null;
-    page.paintFile = null;
-    page.maskFile = null;
-    await this.saveProject(project);
-    return { page, archived };
+      page.boxes = [];
+      page.ocrRawText = '';
+      page.autoInpaintFile = null;
+      page.paintFile = null;
+      page.maskFile = null;
+      await this._writeProjectUnlocked(project);
+      return { page, archived };
+    });
   }
 
   async readProjectFile(projectId, folder, filename) {

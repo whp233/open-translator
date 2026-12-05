@@ -11,6 +11,7 @@ import io
 import json
 import os
 import platform
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,6 +36,7 @@ LAMA_CANDIDATES = [
 
 # 4GB 内存 PC 强烈建议开启低内存模式（默认开启）
 LOW_MEM_MODE = os.environ.get("OT_LOW_MEM", "1") != "0"
+IDLE_UNLOAD_SEC = int(os.environ.get("OT_IDLE_UNLOAD_SEC", "90"))
 
 
 class VisionEngine:
@@ -42,11 +44,29 @@ class VisionEngine:
         self.ctd_sess = None
         self.lama_sess = None
         self.lama_path = self._find_lama_path()
+        self._lock = threading.Lock()
+        self._idle_timer = None
         if not LOW_MEM_MODE:
             self._ensure_ctd()
             self._ensure_lama()
         else:
-            print("[Worker] 已启用 4GB 低内存模式 (OT_LOW_MEM=1)：按需单模型懒加载，用完自动释放")
+            print("[Worker] 已启用 4GB 低内存模式 (OT_LOW_MEM=1)：单模型互斥常驻 + 空闲自动释放")
+
+    def _touch_idle_timer(self):
+        if not LOW_MEM_MODE or IDLE_UNLOAD_SEC <= 0:
+            return
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+        t = threading.Timer(IDLE_UNLOAD_SEC, self._idle_cleanup)
+        t.daemon = True
+        t.start()
+        self._idle_timer = t
+
+    def _idle_cleanup(self):
+        with self._lock:
+            if self.ctd_sess is not None or self.lama_sess is not None:
+                self._unload_all()
+                print("[Worker] 空闲超时，已自动释放 ONNX 模型内存")
 
     def _find_lama_path(self):
         for cand in LAMA_CANDIDATES:
@@ -126,20 +146,20 @@ class VisionEngine:
         }
 
     # -------------------- 1. 文字检测与像素级掩码 --------------------
-    def detect(self, img_rgb: np.ndarray, conf_thresh=0.4, mask_dilate=5, denoise_screentone=True):
+    def detect(self, img_rgb: np.ndarray, conf_thresh=0.38, mask_dilate=3, denoise_screentone=False):
         t0 = time.time()
         h, w = img_rgb.shape[:2]
         work_rgb = cv2.medianBlur(img_rgb, 3) if denoise_screentone else img_rgb
 
-        sess = self._ensure_ctd()
-        if sess is not None:
-            boxes, mask = self._detect_ctd_onnx(sess, work_rgb, conf_thresh=conf_thresh)
-            engine = "ctd_onnx"
-            if LOW_MEM_MODE:
-                self._unload_all()
-        else:
-            boxes, mask = self._detect_fallback_opencv(work_rgb)
-            engine = "fallback_opencv"
+        with self._lock:
+            sess = self._ensure_ctd()
+            if sess is not None:
+                boxes, mask = self._detect_ctd_onnx(sess, work_rgb, conf_thresh=conf_thresh)
+                engine = "ctd_onnx"
+            else:
+                boxes, mask = self._detect_fallback_opencv(work_rgb)
+                engine = "fallback_opencv"
+            self._touch_idle_timer()
 
         if mask_dilate > 0 and mask.max() > 0:
             k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (mask_dilate * 2 + 1, mask_dilate * 2 + 1))
@@ -248,8 +268,8 @@ class VisionEngine:
                 segs = self._split_tall_by_row_gaps(roi)
                 if segs and len(segs) >= 2:
                     for (sy1, sy2) in segs:
-                        ny1 = max(0.0, (y1 + sy1 - 4) / h)
-                        ny2 = min(float(h), y1 + sy2 + 4)
+                        ny1 = max(0.0, float(y1 + sy1 - 4))
+                        ny2 = min(float(h), float(y1 + sy2 + 4))
                         if ny2 - ny1 < 24:
                             continue
                         refined.append({
@@ -336,7 +356,7 @@ class VisionEngine:
         return boxes, mask
 
     # -------------------- 2. 分级局部背景修补 --------------------
-    def inpaint(self, img_rgb: np.ndarray, mask_u8: np.ndarray, boxes: list, pad_px=96, dilate_px=4):
+    def inpaint(self, img_rgb: np.ndarray, mask_u8: np.ndarray, boxes: list, pad_px=96, dilate_px=2):
         t0 = time.time()
         h, w = img_rgb.shape[:2]
 
@@ -370,7 +390,7 @@ class VisionEngine:
         regions = boxes if boxes else [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}]
         complex_crops = []
 
-        # 第一遍：先零开销处理所有纯白/纯色普通气泡
+        # 第一遍：先零开销处理所有纯白/纯色普通气泡（允许邻近少量描边像素，防止误送 LaMa 变糊）
         for b in regions:
             bx1 = max(0, int(round(b["x"] * w)))
             by1 = max(0, int(round(b["y"] * h)))
@@ -383,13 +403,22 @@ class VisionEngine:
             if box_mask.max() == 0:
                 continue
 
-            ring_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+            ring_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
             ring = cv2.subtract(cv2.dilate(box_mask, ring_k, iterations=1), box_mask) > 0
             box_rgb = img_rgb[by1:by2, bx1:bx2]
             ring_pixels = box_rgb[ring]
 
-            if len(ring_pixels) > 20 and float(np.std(ring_pixels)) < 14.0:
-                fill_color = np.median(ring_pixels, axis=0).astype(np.uint8)
+            is_solid = False
+            fill_color = None
+            if len(ring_pixels) > 16:
+                med = np.median(ring_pixels, axis=0)
+                diff = np.max(np.abs(ring_pixels.astype(np.int16) - med.astype(np.int16)), axis=1)
+                inliers = ring_pixels[diff <= 24]
+                if len(inliers) >= len(ring_pixels) * 0.72 and float(np.std(inliers)) < 14.0:
+                    fill_color = np.median(inliers, axis=0).astype(np.uint8)
+                    is_solid = True
+
+            if is_solid:
                 target = box_mask > 127
                 repair_rgba[by1:by2, bx1:bx2, :3][target] = fill_color
                 repair_rgba[by1:by2, bx1:bx2, 3][target] = 255
@@ -399,8 +428,8 @@ class VisionEngine:
 
         # 第二遍：只有存在复杂背景（网点/渐变/压人物拟声词）时才懒加载 LaMa
         if complex_crops:
-            lama_sess = self._ensure_lama()
-            try:
+            with self._lock:
+                lama_sess = self._ensure_lama()
                 for bx1, by1, bx2, by2, box_mask in complex_crops:
                     cx1 = max(0, bx1 - pad_px)
                     cy1 = max(0, by1 - pad_px)
@@ -421,9 +450,7 @@ class VisionEngine:
                     target = crop_mask > 127
                     repair_rgba[cy1:cy2, cx1:cx2, :3][target] = repaired_crop[target]
                     repair_rgba[cy1:cy2, cx1:cx2, 3][target] = 255
-            finally:
-                if LOW_MEM_MODE:
-                    self._unload_all()
+                self._touch_idle_timer()
 
         elapsed_ms = int((time.time() - t0) * 1000)
         return {
@@ -484,7 +511,9 @@ class VisionEngine:
             # 裁切拆分：按空白带把同框的多个气泡/多列竖排拆开（先竖切后横切，递归两层）
             parts = self._split_crop(crop)
             for sub_idx, part in enumerate(parts):
-                ok, buf = cv2.imencode(".png", cv2.cvtColor(part, cv2.COLOR_RGB2BGR))
+                # 四周补纯白留白框，防止贴边文字或窄条气泡触发 OCR 漏读/退化
+                padded = cv2.copyMakeBorder(part, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                ok, buf = cv2.imencode(".png", cv2.cvtColor(padded, cv2.COLOR_RGB2BGR))
                 if not ok:
                     results.append({"index": idx, "sub": sub_idx, "dataUrl": "", "width": 0, "height": 0})
                     continue
@@ -492,8 +521,8 @@ class VisionEngine:
                     "index": idx,
                     "sub": sub_idx,
                     "dataUrl": "data:image/png;base64," + base64.b64encode(buf).decode("ascii"),
-                    "width": int(part.shape[1]),
-                    "height": int(part.shape[0]),
+                    "width": int(padded.shape[1]),
+                    "height": int(padded.shape[0]),
                 })
         return results
 
@@ -646,9 +675,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 img_rgb = decode_data_url_to_rgb(body["imageBase64"])
                 result = ENGINE.detect(
                     img_rgb,
-                    conf_thresh=float(body.get("confThreshold", 0.4)),
-                    mask_dilate=int(body.get("maskDilate", 5)),
-                    denoise_screentone=bool(body.get("denoiseScreentone", True)),
+                    conf_thresh=float(body.get("confThreshold", 0.38)),
+                    mask_dilate=int(body.get("maskDilate", 3)),
+                    denoise_screentone=bool(body.get("denoiseScreentone", False)),
                 )
                 return self._send_json(200, result)
 
@@ -660,9 +689,14 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     mask_u8,
                     boxes=body.get("boxes", []),
                     pad_px=int(body.get("padPx", 96)),
-                    dilate_px=int(body.get("dilatePx", 4)),
+                    dilate_px=int(body.get("dilatePx", 2)),
                 )
                 return self._send_json(200, result)
+
+            if self.path == "/unload":
+                with ENGINE._lock:
+                    ENGINE._unload_all()
+                return self._send_json(200, {"ok": True})
 
             if self.path == "/crops":
                 img_rgb = decode_data_url_to_rgb(body["imageBase64"])
