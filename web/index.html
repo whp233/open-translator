@@ -125,6 +125,13 @@
         <label class="field-label">本话补充翻译风格（可选）
           <textarea id="stylePromptInput" rows="3" placeholder="例：保持轻松口语节奏，保留角色口癖"></textarea>
         </label>
+        <label class="field-label">拟声词（SFX）处理
+          <select id="sfxModeSelect" style="width:100%;">
+            <option value="translate">翻译拟声词（默认）</option>
+            <option value="keep">保留原样不译（不参与初翻，嵌字跳过）</option>
+          </select>
+        </label>
+        <p style="font-size:11px;color:var(--muted);margin:0 0 6px;">可在气泡卡片上用「拟声·跟随 / 拟声·译 / 拟声·不译」逐框覆盖。</p>
         <ul id="glossaryList" class="glossary-list"></ul>
       </div>
 

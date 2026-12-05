@@ -72,6 +72,7 @@ const els = {
   workContextInput: document.getElementById('workContextInput'),
   extractGlossBtn: document.getElementById('extractGlossBtn'),
   stylePromptInput: document.getElementById('stylePromptInput'),
+  sfxModeSelect: document.getElementById('sfxModeSelect'),
   glossaryList: document.getElementById('glossaryList'),
   workerUrlInput: document.getElementById('workerUrlInput'),
   testWorkerBtn: document.getElementById('testWorkerBtn'),
@@ -115,6 +116,18 @@ function setStatus(msg) {
 function currentPage() {
   if (!state.project || !state.pageId) return null;
   return state.project.pages.find((p) => p.id === state.pageId) || null;
+}
+
+/**
+ * 拟声词（SFX）保持原样不译的判定。
+ * box.sfxMode: 'inherit' | 'translate' | 'keep'；project.sfxMode: 'translate' | 'keep'。
+ * 不译的框：不参与 AI 初翻请求、不在嵌字层绘制译文（保留原图拟声字）。
+ */
+function isSfxKept(box) {
+  const mode = box?.sfxMode || 'inherit';
+  if (mode === 'keep') return true;
+  if (mode === 'translate') return false;
+  return (state.project?.sfxMode || 'translate') === 'keep';
 }
 
 async function api(path, options = {}) {
@@ -170,6 +183,7 @@ async function loadProject(projectId) {
   state.project = project;
   els.workContextInput.value = project.workContext || '';
   els.stylePromptInput.value = project.stylePrompt || '';
+  els.sfxModeSelect.value = project.sfxMode || 'translate';
   renderGlossary();
   renderPageList();
 
@@ -304,6 +318,7 @@ function renderCanvas(exportMode = false) {
   if (exportMode || state.layers.typeset) {
     for (const box of boxes) {
       if (!box.translatedText || !box.translatedText.trim()) continue;
+      if (isSfxKept(box)) continue; // 拟声「不译」→ 保留原图字
       drawTypesetText(c, box, w, h, scale);
     }
   }
@@ -564,6 +579,11 @@ function renderBoxList() {
             <option value="thought" ${b.preset === 'thought' ? 'selected' : ''}>独白</option>
             <option value="shout" ${b.preset === 'shout' ? 'selected' : ''}>爆发</option>
             <option value="sfx" ${b.preset === 'sfx' ? 'selected' : ''}>拟声</option>
+          </select>
+          <select data-field="sfxMode" title="拟声词翻译：不译 = 保留原图字、不参与初翻；跟随 = 用工程级设置">
+            <option value="inherit" ${(b.sfxMode || 'inherit') === 'inherit' ? 'selected' : ''}>拟声·跟随</option>
+            <option value="translate" ${b.sfxMode === 'translate' ? 'selected' : ''}>拟声·译</option>
+            <option value="keep" ${b.sfxMode === 'keep' ? 'selected' : ''}>拟声·不译</option>
           </select>
           <button class="btn-del" data-action="delete" title="删除该框">删</button>
         </div>
@@ -879,10 +899,13 @@ function bindEvents() {
     els.translatePageBtn.disabled = true;
     setStatus('正在结合上下文与术语表进行 AI 初翻...');
     try {
+      // 拟声「不译」的框不进入初翻请求（工程级默认 + 逐框覆盖）
+      const translatable = page.boxes.filter((b) => !isSfxKept(b) && (b.originalText || '').trim());
+      if (!translatable.length) return setStatus('本页没有可翻译的气泡（均为拟声「不译」或原文为空）');
       const res = await api('/api/translate', {
         method: 'POST',
         body: JSON.stringify({
-          boxes: page.boxes,
+          boxes: translatable,
           glossary: state.project.glossary || [],
           workContext: els.workContextInput.value.trim(),
           projectName: state.project.name || '',
@@ -970,6 +993,13 @@ function bindEvents() {
   els.autoFillBtn.addEventListener('click', autoFillWhiteBubbles);
   els.autoFitFontsBtn.addEventListener('click', autoFitBoxFonts);
   els.saveProjectBtn.addEventListener('click', saveProjectNow);
+
+  // 拟声翻译：工程级默认
+  els.sfxModeSelect.addEventListener('change', () => {
+    if (!state.project) return;
+    state.project.sfxMode = els.sfxModeSelect.value;
+    renderCanvas();
+  });
 
   // 重置本页：撤回本页全部工作（清空切框/译文/修补层），恢复到刚上传状态
   els.resetPageBtn.addEventListener('click', async () => {

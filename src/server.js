@@ -320,12 +320,40 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
             try {
               const texts = [];
               let via = 'text';
+              // 宽扁框（宽高比 > 1.15，可能同框含多列竖排/多气泡）：rich 优先，
+              // 利用其分块坐标按漫读顺序重排，避免 text 模式列间交错混读
+              const bw = (boxes[idx].w || 0) * (page.width || 0);
+              const bh = (boxes[idx].h || 0) * (page.height || 0);
+              const wideBox = bw > 0 && bh > 0 && bw / bh > 1.15;
+              // 窄高竖排列（高宽比 >= 2.5，如页边 SFX/独列对白）：rich 优先，
+              // 实测 text 模式会输出逐字碎行（"んお/つ･/･き/ゅ"），rich 读整句
+              const narrowCol = bw > 0 && bh > 0 && bh / bw >= 2.5;
+              const looksFragmented = (t) => {
+                const lns = String(t || '').split('\n').map((s) => s.trim()).filter(Boolean);
+                if (lns.length < 4) return false;
+                return lns.filter((s) => [...s].length <= 2).length / lns.length >= 0.4;
+              };
               for (const crop of parts) {
                 const buf = Buffer.from(crop.dataUrl.split(',')[1], 'base64');
-                let out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
-                if (!out.text) {
-                  const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
-                  if (rich.text) { out = rich; via = via === 'text' ? 'rich' : via; }
+                let out;
+                if (wideBox || narrowCol) {
+                  out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
+                  if (!out.text) {
+                    const fb = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
+                    if (fb.text) { out = fb; via = 'rich_fallback'; }
+                  } else {
+                    via = 'rich';
+                  }
+                } else {
+                  out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
+                  if (!out.text) {
+                    const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
+                    if (rich.text) { out = rich; via = via === 'text' ? 'rich' : via; }
+                  } else if (looksFragmented(out.text)) {
+                    // text 模式逐字碎行（竖排常见）→ 换 rich 整句读
+                    const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
+                    if (rich.text && !looksFragmented(rich.text)) { out = rich; via = 'rich_refrag'; }
+                  }
                 }
                 if (out.usage) {
                   totalUsage.prompt_tokens += out.usage.prompt_tokens || 0;

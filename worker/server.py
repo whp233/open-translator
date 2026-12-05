@@ -222,10 +222,11 @@ class VisionEngine:
                         "confidence": round(float(raw_scores[idx]), 3),
                     })
 
-        # 用像素文字掩码做两个精修（修密集页精度）：
-        # B) 掩码覆盖率极低的框 → 大概率图案误检（眼睛/饰品/脸），剔除
-        # A) 高瘦框 → CTD 把纵向堆叠的多个气泡并成一框，按掩码行空隙拆回独立气泡
-        boxes = self._refine_boxes_with_mask(boxes, full_mask, w, h)
+        # 用像素文字掩码做框精修（可选，OT_BOX_REFINE=1 开启）。
+        # 注意：实测密网点画风的漫画里 seg 掩码无法区分文字与图案墨迹，
+        # 高瘦拆分/低覆盖剔除容易误伤（P5 左边缘误检高条），默认关闭。
+        if os.environ.get("OT_BOX_REFINE") == "1":
+            boxes = self._refine_boxes_with_mask(boxes, full_mask, w, h)
         return boxes, full_mask
 
     def _refine_boxes_with_mask(self, boxes, mask, w, h):
@@ -480,9 +481,8 @@ class VisionEngine:
                 nh_px = max(8, int(round(crop.shape[0] * scale)))
                 interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
                 crop = cv2.resize(crop, (nw_px, nh_px), interpolation=interp)
-            # 双列竖排拆分：高瘦框内若有贯穿纵向的空白列，拆成右→左两列分别输出，
-            # 避免封面/扉页标题+副标题同框后被 OCR 按行横向跨列读取成逐字交错乱码
-            parts = self._split_vertical_columns(crop)
+            # 裁切拆分：按空白带把同框的多个气泡/多列竖排拆开（先竖切后横切，递归两层）
+            parts = self._split_crop(crop)
             for sub_idx, part in enumerate(parts):
                 ok, buf = cv2.imencode(".png", cv2.cvtColor(part, cv2.COLOR_RGB2BGR))
                 if not ok:
@@ -498,34 +498,59 @@ class VisionEngine:
         return results
 
     @staticmethod
-    def _split_vertical_columns(crop, min_gap=8):
-        """高瘦竖排框 → 找中间贯穿的空白列（无墨），拆成 [右列, 左列]；否则原样返回。"""
-        h, w = crop.shape[:2]
-        if h < 120 or w < 60 or h < 1.8 * w:
+    def _split_crop(crop, depth=0):
+        """
+        按空白带把裁切拆成独立气泡区域，最多递归两层：
+        - 空列贯穿 → 左右拆（日文竖排：右列先读）
+        - 空行贯穿 → 上下拆（堆叠气泡：上先读）
+        两轴候选取相对空隙更长者；两半都必须有足够墨迹才拆，防止误伤单个气泡。
+        """
+        if depth >= 2:
             return [crop]
+        h, w = crop.shape[:2]
+        if min(h, w) < 24 or max(h, w) < 80:
+            return [crop]
+        # 单个竖排列只有 ~40-90px 宽，列内字距留白会被误判为行切点 → 碎片化；
+        # 因此行切要求够宽、列切要求够高（多泡/多列区域天然满足）
+        row_split_ok = w >= 120
+        col_split_ok = h >= 120
         gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
         ink = (gray < 140)
+
+        def find_gap(n, empty_fn):
+            best_len, best_s, best_e, run_s = 0, -1, -1, None
+            lo, hi = int(n * 0.15), max(int(n * 0.85), int(n * 0.15) + 1)
+            for i in range(lo, hi):
+                if empty_fn(i):
+                    if run_s is None:
+                        run_s = i
+                    if i - run_s + 1 > best_len:
+                        best_len, best_s, best_e = i - run_s + 1, run_s, i + 1
+                else:
+                    run_s = None
+            return (best_len, best_s, best_e) if best_len >= 10 else None
+
+        candidates = []
         col_ink = ink.sum(axis=0)
-        empty = col_ink <= max(1, int(h * 0.02))
-        best_len, best_s, best_e = 0, -1, -1
-        run_s = None
-        for x in range(int(w * 0.2), max(int(w * 0.8), int(w * 0.2) + 1)):
-            if empty[x]:
-                if run_s is None:
-                    run_s = x
-                if x - run_s + 1 > best_len:
-                    best_len, best_s, best_e = x - run_s + 1, run_s, x + 1
-            else:
-                run_s = None
-        if best_len < min_gap:
+        g = find_gap(w, lambda x: col_ink[x] <= max(1, int(h * 0.03))) if col_split_ok else None
+        if g and ink[:, :g[1]].mean() >= 0.015 and ink[:, g[2]:].mean() >= 0.015:
+            candidates.append(("v", g[0] / float(w), g[1], g[2]))
+        row_ink = ink.sum(axis=1)
+        g = find_gap(h, lambda y: row_ink[y] <= max(1, int(w * 0.03))) if row_split_ok else None
+        if g and ink[:g[1], :].mean() >= 0.015 and ink[g[2]:, :].mean() >= 0.015:
+            candidates.append(("h", g[0] / float(h), g[1], g[2]))
+        if not candidates:
             return [crop]
-        left_ink = ink[:, :best_s]
-        right_ink = ink[:, best_e:]
-        ok_left = left_ink.size > 0 and left_ink.mean() >= 0.02 and left_ink.sum() >= 0.2 * h
-        ok_right = right_ink.size > 0 and right_ink.mean() >= 0.02 and right_ink.sum() >= 0.2 * h
-        if not (ok_left and ok_right):
-            return [crop]
-        return [crop[:, best_e:], crop[:, :best_s]]
+
+        axis, _, s, e = max(candidates, key=lambda c: c[1])
+        if axis == "v":
+            pieces = [crop[:, e:], crop[:, :s]]  # 右→左
+        else:
+            pieces = [crop[:s, :], crop[e:, :]]  # 上→下
+        out = []
+        for piece in pieces:
+            out.extend(VisionEngine._split_crop(piece, depth + 1))
+        return out
 
 
 def sort_manga_boxes(boxes, img_w, img_h):

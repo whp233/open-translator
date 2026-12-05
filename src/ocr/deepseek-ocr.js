@@ -177,11 +177,22 @@ export async function ocrSingleImage({
       throw new Error(`OCR 请求失败: ${payload?.error?.message || `HTTP ${res.status}`}`);
     }
     const pageText = Array.isArray(payload.pages) ? (payload.pages[0]?.text || '') : '';
-    let clean = String(pageText)
-      .replace(/<[｜|]ref[｜|]>/g, '')
-      .replace(/<[｜|]\/ref[｜|]>/g, '')
-      .replace(/<[｜|]box[｜|]>\s*[\s\S]*?<[｜|]\/box[｜|]>/g, '')
-      .trim();
+    let clean = '';
+    // rich_layout 返回多个文本块（密排多列竖排、多气泡同框）时，按漫读顺序
+    // （上→下分带、带内右→左）重排各块再拼接，避免逐行输出时列间交错混读
+    if (purpose === 'rich_layout_recognition') {
+      const blocks = parseDeepSeekOcrText(pageText).filter((b) => (b.originalText || '').trim());
+      if (blocks.length >= 2) {
+        clean = blocks.map((b) => b.originalText.trim()).join('\n');
+      }
+    }
+    if (!clean) {
+      clean = String(pageText)
+        .replace(/<[｜|]ref[｜|]>/g, '')
+        .replace(/<[｜|]\/ref[｜|]>/g, '')
+        .replace(/<[｜|]box[｜|]>\s*[\s\S]*?<[｜|]\/box[｜|]>/g, '')
+        .trim();
+    }
     // 图案/线条裁切易诱发 HTML 表格幻觉（<table>…None…</table>），整块剔除
     if (/<table[\s>]/i.test(clean)) {
       clean = clean
@@ -216,6 +227,29 @@ export async function ocrSingleImage({
         }
       }
       clean = folded.join('\n');
+    }
+    // 非中日英字符为主的行（高棉文/泰文/阿拉伯文等即为模型幻觉）剔除
+    clean = clean
+      .split('\n')
+      .filter((ln) => {
+        const chars = [...ln.replace(/\s+/g, '')];
+        if (!chars.length) return true;
+        const normal = chars.filter((ch) => /[ -~　-ヿ㐀-鿿＀-￯]/.test(ch)).length;
+        return normal / chars.length >= 0.5;
+      })
+      .join('\n')
+      .trim();
+    // 复读退化保护：行数不少但几乎全是同一行（丼丼丼丼…）→ 纹理幻觉，判空
+    {
+      const lns = clean.split('\n').map((s) => s.trim()).filter(Boolean);
+      if (lns.length >= 6 && new Set(lns).size / lns.length < 0.34) clean = '';
+    }
+    // 孤立的 1-3 位纯数字行（气泡边缘/纹理诱发的 "0"/"2" 垃圾行），有其他内容时剔除
+    {
+      const lns = clean.split('\n');
+      if (lns.some((ln) => ln.trim() && !/^\d{1,3}$/.test(ln.trim()))) {
+        clean = lns.filter((ln) => !/^\d{1,3}$/.test(ln.trim())).join('\n').trim();
+      }
     }
     return { text: clean, usage: payload.usage || null };
   } finally {
