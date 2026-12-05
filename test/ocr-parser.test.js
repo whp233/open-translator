@@ -86,6 +86,28 @@ test('HTTP Server 工程创建、上传页面与双修补层持久化闭环', as
 
     const fetched = await fetch(`${base}/api/projects/${created.project.id}`).then((r) => r.json());
     assert.equal(fetched.project.pages[0].autoInpaintFile, autoSaved.autoInpaintFile);
+
+    // 重置页面：清空工作状态 + 图层归档到 .trash/
+    const saved = fetched.project;
+    saved.pages[0].boxes = [{ id: 'b_1', x: 0.1, y: 0.1, w: 0.2, h: 0.2, originalText: 'テスト', translatedText: '测试' }];
+    saved.pages[0].ocrRawText = 'テスト';
+    await fetch(`${base}/api/projects/${created.project.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(saved),
+    });
+
+    const reset = await fetch(`${base}/api/projects/${created.project.id}/pages/${uploaded.page.id}/reset`, {
+      method: 'POST',
+    }).then((r) => r.json());
+    assert.equal(reset.page.boxes.length, 0);
+    assert.equal(reset.page.ocrRawText, '');
+    assert.equal(reset.page.autoInpaintFile, null);
+    assert.deepEqual(reset.archived, [autoSaved.autoInpaintFile]);
+
+    // 图层文件应已从原目录移除，出现在 .trash/<pageId>_<ts>/ 下
+    const oldFile = await fetch(`${base}/api/projects/${created.project.id}/files/auto/${autoSaved.autoInpaintFile}`);
+    assert.equal(oldFile.status, 404);
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true });

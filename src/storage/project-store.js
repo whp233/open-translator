@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile, stat } from 'node:fs/promises';
 import { join, resolve, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -147,6 +147,44 @@ export class ProjectStore {
 
   async savePaintLayer(projectId, pageId, dataUrl) {
     return this.saveLayerPng(projectId, pageId, 'paint', dataUrl);
+  }
+
+  /**
+   * 重置页面：清空切框/译文/修补层，恢复到刚上传状态。
+   * 原图 raw 保留；被清除的图层 PNG 先归档到 .trash/<pageId>_<ts>/ 再移除，可手工找回。
+   */
+  async resetPage(projectId, pageId) {
+    const project = await this.getProject(projectId);
+    const page = project.pages.find((p) => p.id === pageId);
+    if (!page) throw new Error(`找不到页面: ${pageId}`);
+
+    const dir = this.projectDir(projectId);
+    const trashDir = join(dir, '.trash', `${safeId(pageId)}_${Date.now()}`);
+    await mkdir(trashDir, { recursive: true });
+
+    const layers = [
+      { file: page.autoInpaintFile, folder: 'auto' },
+      { file: page.paintFile, folder: 'paint' },
+      { file: page.maskFile, folder: 'mask' },
+    ];
+    const archived = [];
+    for (const { file, folder } of layers) {
+      if (!file) continue;
+      try {
+        await rename(join(dir, folder, file), join(trashDir, file));
+        archived.push(file);
+      } catch {
+        // 图层文件缺失则跳过
+      }
+    }
+
+    page.boxes = [];
+    page.ocrRawText = '';
+    page.autoInpaintFile = null;
+    page.paintFile = null;
+    page.maskFile = null;
+    await this.saveProject(project);
+    return { page, archived };
   }
 
   async readProjectFile(projectId, folder, filename) {

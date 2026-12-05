@@ -64,6 +64,7 @@ const els = {
   sortBoxesBtn: document.getElementById('sortBoxesBtn'),
   autoFitFontsBtn: document.getElementById('autoFitFontsBtn'),
   saveProjectBtn: document.getElementById('saveProjectBtn'),
+  resetPageBtn: document.getElementById('resetPageBtn'),
   glossSource: document.getElementById('glossSource'),
   glossTarget: document.getElementById('glossTarget'),
   glossNote: document.getElementById('glossNote'),
@@ -945,6 +946,38 @@ function bindEvents() {
   els.autoFillBtn.addEventListener('click', autoFillWhiteBubbles);
   els.autoFitFontsBtn.addEventListener('click', autoFitBoxFonts);
   els.saveProjectBtn.addEventListener('click', saveProjectNow);
+
+  // 重置本页：撤回本页全部工作（清空切框/译文/修补层），恢复到刚上传状态
+  els.resetPageBtn.addEventListener('click', async () => {
+    const page = currentPage();
+    if (!page) return setStatus('请先导入并选中一页漫画');
+    const idx = state.project.pages.findIndex((p) => p.id === page.id) + 1;
+    const ok = confirm(
+      `确定重置 P${idx}（${page.originalFilename}）吗？\n\n` +
+      '将清空本页的切框、译文与全部修补层，恢复到刚上传的原始状态。\n' +
+      '原图保留；被清除的图层文件会归档到工程 .trash/ 目录，可手工找回。'
+    );
+    if (!ok) return;
+    els.resetPageBtn.disabled = true;
+    setStatus('正在重置本页...');
+    try {
+      const { archived } = await api(
+        `/api/projects/${state.project.id}/pages/${page.id}/reset`,
+        { method: 'POST', body: '{}' }
+      );
+      // 丢弃内存中的笔刷/AI 修补层脏状态，避免 flushDirtyLayers 把旧图层写回刚重置的页
+      state.dirtyPaint = false;
+      state.dirtyAuto = false;
+      await loadProject(state.project.id);
+      await selectPage(page.id);
+      const note = archived.length ? `，已归档 ${archived.length} 个图层` : '';
+      setStatus(`P${idx} 已重置为原始状态${note}`);
+    } catch (err) {
+      setStatus(`重置失败: ${err.message}`);
+    } finally {
+      els.resetPageBtn.disabled = false;
+    }
+  });
 
   els.sortBoxesBtn.addEventListener('click', () => {
     const page = currentPage();

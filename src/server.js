@@ -202,6 +202,15 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         return sendJson(res, 200, result);
       }
 
+      // 6b. 重置页面（撤回本页全部工作：清空切框/译文/修补层，图层文件归档到 .trash/）
+      const resetMatch = path.match(/^\/api\/projects\/([^/]+)\/pages\/([^/]+)\/reset$/);
+      if (resetMatch && method === 'POST') {
+        const projectId = decodeURIComponent(resetMatch[1]);
+        const pageId = decodeURIComponent(resetMatch[2]);
+        const { page, archived } = await store.resetPage(projectId, pageId);
+        return sendJson(res, 200, { page, archived });
+      }
+
       // 7. 访问工程内图片文件
       const fileMatch = path.match(/^\/api\/projects\/([^/]+)\/files\/(raw|auto|paint|mask)\/([^/]+)$/);
       if (fileMatch && method === 'GET') {
