@@ -1,0 +1,217 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { executeOcr } from './ocr/provider.js';
+import { guessMimeType } from './ocr/deepseek-ocr.js';
+import { translateMangaBoxes } from './translate/deepseek-chat.js';
+import { ProjectStore } from './storage/project-store.js';
+
+const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const ROOT_DIR = resolve(__dirname, '..');
+const WEB_DIR = join(ROOT_DIR, 'web');
+
+function loadDotEnv(envPath) {
+  if (!existsSync(envPath)) return;
+  const lines = readFileSync(envPath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (!process.env[key]) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadDotEnv(join(ROOT_DIR, '.env'));
+
+const STATIC_MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+async function readJsonBody(req, maxBytes = 60 * 1024 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      throw new Error('请求体过大，超过 60MB 上限');
+    }
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  return raw ? JSON.parse(raw) : {};
+}
+
+export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {}) {
+  const store = new ProjectStore(projectsDir);
+
+  return createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+      const path = url.pathname;
+      const method = req.method || 'GET';
+
+      // 1. 健康检查
+      if (method === 'GET' && path === '/api/health') {
+        return sendJson(res, 200, {
+          ok: true,
+          hasEnvKey: Boolean(process.env.DEEPSEEK_API_KEY),
+          defaultBaseUrl: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+          defaultChatModel: process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat',
+        });
+      }
+
+      // 2. 工程列表 / 创建
+      if (method === 'GET' && path === '/api/projects') {
+        const projects = await store.listProjects();
+        return sendJson(res, 200, { projects });
+      }
+      if (method === 'POST' && path === '/api/projects') {
+        const body = await readJsonBody(req);
+        const project = await store.createProject(body.name);
+        return sendJson(res, 201, { project });
+      }
+
+      // 3. 单个工程读取与保存
+      const projMatch = path.match(/^\/api\/projects\/([^/]+)$/);
+      if (projMatch) {
+        const projectId = decodeURIComponent(projMatch[1]);
+        if (method === 'GET') {
+          const project = await store.getProject(projectId);
+          return sendJson(res, 200, { project });
+        }
+        if (method === 'PUT') {
+          const body = await readJsonBody(req);
+          const saved = await store.saveProject({ ...body, id: projectId });
+          return sendJson(res, 200, { project: saved });
+        }
+      }
+
+      // 4. 上传页面图源
+      const pagesMatch = path.match(/^\/api\/projects\/([^/]+)\/pages$/);
+      if (pagesMatch && method === 'POST') {
+        const projectId = decodeURIComponent(pagesMatch[1]);
+        const body = await readJsonBody(req);
+        const page = await store.addPageFromDataUrl(projectId, body);
+        return sendJson(res, 201, { page });
+      }
+
+      // 5. 保存非破坏性涂白修补层 PNG
+      const paintMatch = path.match(/^\/api\/projects\/([^/]+)\/pages\/([^/]+)\/paint$/);
+      if (paintMatch && method === 'PUT') {
+        const projectId = decodeURIComponent(paintMatch[1]);
+        const pageId = decodeURIComponent(paintMatch[2]);
+        const body = await readJsonBody(req);
+        const result = await store.savePaintLayer(projectId, pageId, body.dataUrl);
+        return sendJson(res, 200, result);
+      }
+
+      // 6. 访问工程内图片文件
+      const fileMatch = path.match(/^\/api\/projects\/([^/]+)\/files\/(raw|paint)\/([^/]+)$/);
+      if (fileMatch && method === 'GET') {
+        const projectId = decodeURIComponent(fileMatch[1]);
+        const folder = fileMatch[2];
+        const filename = decodeURIComponent(fileMatch[3]);
+        const buf = await store.readProjectFile(projectId, folder, filename);
+        res.writeHead(200, {
+          'Content-Type': guessMimeType(filename),
+          'Cache-Control': 'no-cache',
+        });
+        return res.end(buf);
+      }
+
+      // 7. 云端 OCR 接口代理
+      if (method === 'POST' && path === '/api/ocr') {
+        const body = await readJsonBody(req);
+        const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
+        const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
+        const project = await store.getProject(body.projectId);
+        const page = project.pages.find((p) => p.id === body.pageId);
+        if (!page) return sendJson(res, 404, { error: '页面不存在' });
+
+        const imgBuffer = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
+        const ocrResult = await executeOcr(body.provider || 'deepseek', {
+          buffer: imgBuffer,
+          filename: page.originalFilename || page.rawFile,
+          apiKey,
+          baseUrl,
+          purpose: body.purpose || 'rich_layout_recognition',
+          imgWidth: page.width || 0,
+          imgHeight: page.height || 0,
+        });
+
+        page.ocrRawText = ocrResult.rawText;
+        page.boxes = ocrResult.boxes;
+        await store.saveProject(project);
+        return sendJson(res, 200, { ...ocrResult, page });
+      }
+
+      // 8. 整页带上下文与术语表 AI 初翻
+      if (method === 'POST' && path === '/api/translate') {
+        const body = await readJsonBody(req);
+        const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
+        const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
+        const model = body.model || process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat';
+        const result = await translateMangaBoxes({
+          boxes: body.boxes,
+          glossary: body.glossary || [],
+          stylePrompt: body.stylePrompt || '',
+          apiKey,
+          baseUrl,
+          model,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      // 9. 静态前端资源
+      if (method === 'GET') {
+        const relPath = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
+        const fullPath = resolve(WEB_DIR, relPath);
+        if (!fullPath.startsWith(WEB_DIR)) {
+          return sendJson(res, 403, { error: 'Forbidden' });
+        }
+        const content = await readFile(fullPath);
+        const mime = STATIC_MIME[extname(fullPath)] || 'application/octet-stream';
+        res.writeHead(200, { 'Content-Type': mime });
+        return res.end(content);
+      }
+
+      return sendJson(res, 404, { error: 'Not Found' });
+    } catch (err) {
+      const status = /ENOENT|找不到|不存在/.test(err.message) ? 404 : 500;
+      return sendJson(res, status, { error: err.message || 'Internal Server Error' });
+    }
+  });
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 3210);
+  const host = process.env.HOST || '127.0.0.1';
+  const server = createAppServer();
+  server.listen(port, host, () => {
+    console.log(`Open Translator 已启动: http://${host}:${port}`);
+  });
+}

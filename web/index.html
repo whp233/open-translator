@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open Translator — 汉化组工作台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">OT</span>
+      <strong>Open Translator</strong>
+      <select id="projectSelect" title="切换工程"></select>
+      <button id="newProjectBtn" class="btn-ghost">+ 新建工程</button>
+    </div>
+
+    <div class="workflow-actions">
+      <label class="btn-secondary file-btn">
+        导入图源
+        <input id="imageUploadInput" type="file" accept="image/*" multiple hidden />
+      </label>
+      <button id="runOcrBtn" class="btn-primary">1. 云端 OCR 识别</button>
+      <button id="autoFillBtn" class="btn-secondary" title="按气泡边缘采样自动涂白">2. 一键涂白</button>
+      <button id="translatePageBtn" class="btn-primary">3. AI 整页初翻</button>
+      <button id="exportPngBtn" class="btn-accent">4. 导出成品 PNG</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 左侧：页面列表与工具栏 -->
+    <aside class="left-rail">
+      <section class="panel-section">
+        <div class="section-title">画布工具（支持触控）</div>
+        <div class="tool-grid" id="toolGrid">
+          <button class="tool-btn active" data-tool="select">选框 / 移动</button>
+          <button class="tool-btn" data-tool="draw">手动画框</button>
+          <button class="tool-btn" data-tool="brush">涂白笔刷</button>
+          <button class="tool-btn" data-tool="eraser">修补橡皮</button>
+        </div>
+        <div class="brush-controls">
+          <label>笔刷大小 <span id="brushSizeVal">24</span>px
+            <input id="brushSizeInput" type="range" min="6" max="80" value="24" />
+          </label>
+          <label class="color-row">涂白颜色
+            <input id="brushColorInput" type="color" value="#ffffff" />
+          </label>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="section-title">图层显隐</div>
+        <label class="check-row"><input type="checkbox" id="togglePaint" checked /> 涂白修补层</label>
+        <label class="check-row"><input type="checkbox" id="toggleTypeset" checked /> 嵌字预览层</label>
+        <label class="check-row"><input type="checkbox" id="toggleBoxes" checked /> 气泡框与序号</label>
+      </section>
+
+      <section class="panel-section pages-section">
+        <div class="section-title">本话页面 (<span id="pageCount">0</span>)</div>
+        <ul id="pageList" class="page-list"></ul>
+      </section>
+    </aside>
+
+    <!-- 中间：分层画布 -->
+    <section class="stage-wrap">
+      <div class="stage-bar">
+        <span id="statusText">就绪：请导入漫画图源或选择已有页面</span>
+        <div class="zoom-controls">
+          <button id="zoomOutBtn" class="btn-ghost">-</button>
+          <span id="zoomLabel">100%</span>
+          <button id="zoomInBtn" class="btn-ghost">+</button>
+          <button id="zoomFitBtn" class="btn-ghost">适应窗口</button>
+        </div>
+      </div>
+      <div id="canvasViewport" class="canvas-viewport">
+        <div id="emptyHint" class="empty-hint">
+          <p>点击左上角 <strong>「导入图源」</strong> 拖入漫画页面即可开始</p>
+          <p class="sub">先到右侧「设置」填入 DeepSeek API Key（或在 .env 中配置）</p>
+        </div>
+        <div id="canvasStack" class="canvas-stack hidden">
+          <canvas id="mainCanvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右侧：翻校双栏 / 术语表 / 设置 -->
+    <aside class="right-panel">
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="translate">翻校与嵌字</button>
+        <button class="tab-btn" data-tab="glossary">术语表</button>
+        <button class="tab-btn" data-tab="settings">设置 / 调试</button>
+      </nav>
+
+      <!-- Tab 1: 翻校 -->
+      <div class="tab-pane active" id="tab-translate">
+        <div class="pane-toolbar">
+          <button id="sortBoxesBtn" class="btn-ghost">按日漫重排号</button>
+          <button id="saveProjectBtn" class="btn-secondary">保存工程</button>
+        </div>
+        <div id="boxList" class="box-list"></div>
+      </div>
+
+      <!-- Tab 2: 术语表 -->
+      <div class="tab-pane" id="tab-glossary">
+        <div class="glossary-form">
+          <input id="glossSource" placeholder="原词（如：先輩 / くん）" />
+          <input id="glossTarget" placeholder="译名（如：学长）" />
+          <input id="glossNote" placeholder="语气/人设备注（可选）" />
+          <button id="addGlossBtn" class="btn-primary">添加术语</button>
+        </div>
+        <label class="field-label">本话补充翻译风格（可选）
+          <textarea id="stylePromptInput" rows="3" placeholder="例：保持轻松吐槽口吻，角色A对角色B使用敬语"></textarea>
+        </label>
+        <ul id="glossaryList" class="glossary-list"></ul>
+      </div>
+
+      <!-- Tab 3: 设置与调试 -->
+      <div class="tab-pane" id="tab-settings">
+        <label class="field-label">DeepSeek API Key（仅存本地浏览器）
+          <input id="apiKeyInput" type="password" placeholder="sk-...（若 .env 已配置可留空）" />
+        </label>
+        <label class="field-label">API Base URL
+          <input id="baseUrlInput" type="text" value="https://api.deepseek.com" />
+        </label>
+        <label class="field-label">OCR 识别模式（purpose）
+          <select id="ocrPurposeSelect">
+            <option value="rich_layout_recognition" selected>rich_layout_recognition（带坐标框，漫翻推荐）</option>
+            <option value="text_recognition">text_recognition（纯文字，不返回坐标框）</option>
+          </select>
+        </label>
+        <label class="field-label">翻校对话模型
+          <input id="chatModelInput" type="text" value="deepseek-chat" />
+        </label>
+        <button id="saveSettingsBtn" class="btn-primary">保存设置</button>
+        <div id="envKeyHint" class="hint-box"></div>
+
+        <div class="section-title" style="margin-top:16px;">当前页 OCR 原始输出（用于调试切框）</div>
+        <pre id="rawOcrOutput" class="raw-pre">（尚未执行 OCR）</pre>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
