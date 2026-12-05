@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-Open Translator — 手机 Termux 本地视觉算力节点 (CTD 检测 + 局部 LaMa 修图)
-仅依赖 Python 标准库 + numpy + Pillow + opencv-python + onnxruntime（可选）。
-在手机 Termux 运行后，电脑可通过 USB `adb forward tcp:8765 tcp:8765` 直连。
+Open Translator — 本地/分布式视觉算力节点 (CTD 检测 + 局部 LaMa 修图)
+专为 4GB 内存 Windows PC 优化：默认开启低内存模式 (OT_LOW_MEM=1)，
+按需单模型懒加载 + 禁用 ONNX 内存池驻留 + 切换时主动 GC，避免双模型同时占满内存。
 """
 
 import base64
+import gc
 import io
 import json
 import os
@@ -32,52 +33,94 @@ LAMA_CANDIDATES = [
     MODELS_DIR / "lama.onnx",
 ]
 
+# 4GB 内存 PC 强烈建议开启低内存模式（默认开启）
+LOW_MEM_MODE = os.environ.get("OT_LOW_MEM", "1") != "0"
+
 
 class VisionEngine:
     def __init__(self):
         self.ctd_sess = None
         self.lama_sess = None
-        self.lama_path = None
-        self._load_models()
+        self.lama_path = self._find_lama_path()
+        if not LOW_MEM_MODE:
+            self._ensure_ctd()
+            self._ensure_lama()
+        else:
+            print("[Worker] 已启用 4GB 低内存模式 (OT_LOW_MEM=1)：按需单模型懒加载，用完自动释放")
+
+    def _find_lama_path(self):
+        for cand in LAMA_CANDIDATES:
+            if cand.exists():
+                return cand
+        return None
 
     def _make_session(self, path: Path):
-        if ort is None or not path.exists():
+        if ort is None or not path or not path.exists():
             return None
         opts = ort.SessionOptions()
         cpu_count = os.cpu_count() or 4
-        opts.intra_op_num_threads = max(1, min(cpu_count, 6))
+        # 保留 1 个核心给 Windows 和浏览器，防止界面假死
+        opts.intra_op_num_threads = max(1, min(cpu_count - 1, 3)) if LOW_MEM_MODE else max(1, min(cpu_count, 6))
+        opts.inter_op_num_threads = 1
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        providers = ["CPUExecutionProvider"]
-        return ort.InferenceSession(str(path), sess_options=opts, providers=providers)
+        if LOW_MEM_MODE:
+            # 关闭默认内存池驻留，显著降低 4GB 机器的峰值 RSS
+            opts.enable_cpu_mem_arena = False
+            opts.enable_mem_pattern = False
+        return ort.InferenceSession(str(path), sess_options=opts, providers=["CPUExecutionProvider"])
 
-    def _load_models(self):
-        if CTD_MODEL_PATH.exists():
-            try:
-                self.ctd_sess = self._make_session(CTD_MODEL_PATH)
-                print(f"[Worker] 已加载 CTD 模型: {CTD_MODEL_PATH.name}")
-            except Exception as e:
-                print(f"[Worker] CTD 加载失败: {e}")
+    def _unload_all(self):
+        if self.ctd_sess is not None:
+            self.ctd_sess = None
+        if self.lama_sess is not None:
+            self.lama_sess = None
+        gc.collect()
 
-        for cand in LAMA_CANDIDATES:
-            if cand.exists():
-                try:
-                    self.lama_sess = self._make_session(cand)
-                    self.lama_path = cand
-                    print(f"[Worker] 已加载 LaMa 修图模型: {cand.name}")
-                    break
-                except Exception as e:
-                    print(f"[Worker] LaMa ({cand.name}) 加载失败: {e}")
+    def _ensure_ctd(self):
+        if self.ctd_sess is not None:
+            return self.ctd_sess
+        if not CTD_MODEL_PATH.exists():
+            return None
+        if LOW_MEM_MODE and self.lama_sess is not None:
+            self.lama_sess = None
+            gc.collect()
+        try:
+            self.ctd_sess = self._make_session(CTD_MODEL_PATH)
+            print(f"[Worker] 已加载 CTD 模型: {CTD_MODEL_PATH.name}")
+        except Exception as e:
+            print(f"[Worker] CTD 加载失败: {e}")
+            self.ctd_sess = None
+        return self.ctd_sess
+
+    def _ensure_lama(self):
+        if self.lama_sess is not None:
+            return self.lama_sess
+        self.lama_path = self._find_lama_path()
+        if not self.lama_path:
+            return None
+        if LOW_MEM_MODE and self.ctd_sess is not None:
+            self.ctd_sess = None
+            gc.collect()
+        try:
+            self.lama_sess = self._make_session(self.lama_path)
+            print(f"[Worker] 已加载 LaMa 修图模型: {self.lama_path.name}")
+        except Exception as e:
+            print(f"[Worker] LaMa ({self.lama_path.name}) 加载失败: {e}")
+            self.lama_sess = None
+        return self.lama_sess
 
     def health(self):
+        lama_path = self._find_lama_path()
         return {
             "ok": True,
             "platform": platform.platform(),
             "machine": platform.machine(),
+            "lowMemMode": LOW_MEM_MODE,
             "onnxruntime": ort.__version__ if ort else None,
             "models": {
-                "ctd": self.ctd_sess is not None,
-                "lama": self.lama_sess is not None,
-                "lamaFile": self.lama_path.name if self.lama_path else None,
+                "ctd": CTD_MODEL_PATH.exists() and ort is not None,
+                "lama": lama_path is not None and ort is not None,
+                "lamaFile": lama_path.name if lama_path else None,
             },
             "modelsDir": str(MODELS_DIR),
         }
@@ -88,9 +131,12 @@ class VisionEngine:
         h, w = img_rgb.shape[:2]
         work_rgb = cv2.medianBlur(img_rgb, 3) if denoise_screentone else img_rgb
 
-        if self.ctd_sess is not None:
-            boxes, mask = self._detect_ctd_onnx(work_rgb, conf_thresh=conf_thresh)
+        sess = self._ensure_ctd()
+        if sess is not None:
+            boxes, mask = self._detect_ctd_onnx(sess, work_rgb, conf_thresh=conf_thresh)
             engine = "ctd_onnx"
+            if LOW_MEM_MODE:
+                self._unload_all()
         else:
             boxes, mask = self._detect_fallback_opencv(work_rgb)
             engine = "fallback_opencv"
@@ -110,7 +156,7 @@ class VisionEngine:
             "maskDataUrl": encode_mask_png_data_url(mask),
         }
 
-    def _detect_ctd_onnx(self, img_rgb: np.ndarray, conf_thresh=0.4, input_size=1024):
+    def _detect_ctd_onnx(self, sess, img_rgb: np.ndarray, conf_thresh=0.4, input_size=1024):
         h, w = img_rgb.shape[:2]
         scale = min(input_size / w, input_size / h)
         new_w, new_h = int(round(w * scale)), int(round(h * scale))
@@ -122,10 +168,9 @@ class VisionEngine:
         blob = canvas.astype(np.float32) / 255.0
         blob = np.transpose(blob, (2, 0, 1))[None, ...]
 
-        input_name = self.ctd_sess.get_inputs()[0].name
-        outputs = self.ctd_sess.run(None, {input_name: blob})
+        input_name = sess.get_inputs()[0].name
+        outputs = sess.run(None, {input_name: blob})
 
-        # CTD ONNX 常见三输出: blk (1, N, 7), mask (1, 1, 1024, 1024), lines (1, 2, 1024, 1024)
         blk_out = None
         mask_out = None
         for out in outputs:
@@ -134,7 +179,6 @@ class VisionEngine:
             elif out.ndim == 4 and out.shape[1] == 1:
                 mask_out = out[0, 0]
 
-        # 解析像素级文字掩码并还原到原图尺寸
         if mask_out is not None:
             valid_mask = mask_out[:new_h, :new_w]
             if valid_mask.max() <= 1.0:
@@ -146,7 +190,6 @@ class VisionEngine:
         else:
             full_mask = np.zeros((h, w), dtype=np.uint8)
 
-        # 解析 YOLO 气泡/文本块框
         raw_boxes = []
         raw_scores = []
         if blk_out is not None:
@@ -181,7 +224,6 @@ class VisionEngine:
         return boxes, full_mask
 
     def _detect_fallback_opencv(self, img_rgb: np.ndarray):
-        """未下载 ONNX 模型时的轻量 OpenCV 兜底检测（用于验证手机联通性）"""
         h, w = img_rgb.shape[:2]
         gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
         _, white = cv2.threshold(gray, 235, 255, cv2.THRESH_BINARY)
@@ -200,7 +242,6 @@ class VisionEngine:
                 continue
             roi_gray = gray[y:y + bh, x:x + bw]
             roi_comp = (labels[y:y + bh, x:x + bw] == i)
-            # 检测亮区内部是否包含高对比度暗色笔画（文字特征）
             dark_pixels = (roi_gray < 110)
             dark_ratio = float(np.count_nonzero(dark_pixels)) / float(bw * bh)
             if 0.03 < dark_ratio < 0.45:
@@ -217,7 +258,6 @@ class VisionEngine:
                     "h": round(bh2 / h, 4),
                     "confidence": 0.5,
                 })
-                # 提取内部文字像素作为兜底 Mask
                 ink = np.logical_and(dark_pixels, cv2.dilate(roi_comp.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)
                 mask[y:y + bh, x:x + bw][ink] = 255
 
@@ -228,7 +268,6 @@ class VisionEngine:
         t0 = time.time()
         h, w = img_rgb.shape[:2]
 
-        # 构造全图透明修补层 RGBA，只写入被修补的像素，完全非破坏性
         repair_rgba = np.zeros((h, w, 4), dtype=np.uint8)
         solid_filled = 0
         lama_inpainted = 0
@@ -237,7 +276,6 @@ class VisionEngine:
         if mask_u8 is None or mask_u8.shape[:2] != (h, w):
             mask_u8 = np.zeros((h, w), dtype=np.uint8)
 
-        # 若未提供像素级掩码，则根据 boxes 内部高对比度笔画自动提取掩码
         if mask_u8.max() == 0 and boxes:
             gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
             for b in boxes:
@@ -248,7 +286,6 @@ class VisionEngine:
                 if x2 - x1 < 4 or y2 - y1 < 4:
                     continue
                 roi = gray[y1:y2, x1:x2]
-                # 只标记暗色墨水像素，避免整块抹平背景
                 ink = (roi < 140).astype(np.uint8) * 255
                 mask_u8[y1:y2, x1:x2] = np.maximum(mask_u8[y1:y2, x1:x2], ink)
 
@@ -259,7 +296,9 @@ class VisionEngine:
             work_mask = mask_u8.copy()
 
         regions = boxes if boxes else [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}]
+        complex_crops = []
 
+        # 第一遍：先零开销处理所有纯白/纯色普通气泡
         for b in regions:
             bx1 = max(0, int(round(b["x"] * w)))
             by1 = max(0, int(round(b["y"] * h)))
@@ -272,7 +311,6 @@ class VisionEngine:
             if box_mask.max() == 0:
                 continue
 
-            # 评估文字外圈 6px 环带背景方差：低方差说明是纯白/纯色普通气泡
             ring_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
             ring = cv2.subtract(cv2.dilate(box_mask, ring_k, iterations=1), box_mask) > 0
             box_rgb = img_rgb[by1:by2, bx1:bx2]
@@ -284,28 +322,36 @@ class VisionEngine:
                 repair_rgba[by1:by2, bx1:bx2, :3][target] = fill_color
                 repair_rgba[by1:by2, bx1:bx2, 3][target] = 255
                 solid_filled += 1
-                continue
-
-            # 复杂背景（渐变/网点纸/压人物拟声词）：外扩 pad_px 局部裁切送 LaMa
-            cx1 = max(0, bx1 - pad_px)
-            cy1 = max(0, by1 - pad_px)
-            cx2 = min(w, bx2 + pad_px)
-            cy2 = min(h, by2 + pad_px)
-
-            crop_rgb = img_rgb[cy1:cy2, cx1:cx2]
-            crop_mask = np.zeros((cy2 - cy1, cx2 - cx1), dtype=np.uint8)
-            crop_mask[by1 - cy1:by2 - cy1, bx1 - cx1:bx2 - cx1] = box_mask
-
-            if self.lama_sess is not None:
-                repaired_crop = self._inpaint_lama_onnx(crop_rgb, crop_mask)
-                lama_inpainted += 1
             else:
-                repaired_crop = cv2.inpaint(crop_rgb, crop_mask, 5, cv2.INPAINT_TELEA)
-                fallback_inpainted += 1
+                complex_crops.append((bx1, by1, bx2, by2, box_mask))
 
-            target = crop_mask > 127
-            repair_rgba[cy1:cy2, cx1:cx2, :3][target] = repaired_crop[target]
-            repair_rgba[cy1:cy2, cx1:cx2, 3][target] = 255
+        # 第二遍：只有存在复杂背景（网点/渐变/压人物拟声词）时才懒加载 LaMa
+        if complex_crops:
+            lama_sess = self._ensure_lama()
+            try:
+                for bx1, by1, bx2, by2, box_mask in complex_crops:
+                    cx1 = max(0, bx1 - pad_px)
+                    cy1 = max(0, by1 - pad_px)
+                    cx2 = min(w, bx2 + pad_px)
+                    cy2 = min(h, by2 + pad_px)
+
+                    crop_rgb = img_rgb[cy1:cy2, cx1:cx2]
+                    crop_mask = np.zeros((cy2 - cy1, cx2 - cx1), dtype=np.uint8)
+                    crop_mask[by1 - cy1:by2 - cy1, bx1 - cx1:bx2 - cx1] = box_mask
+
+                    if lama_sess is not None:
+                        repaired_crop = self._inpaint_lama_onnx(lama_sess, crop_rgb, crop_mask)
+                        lama_inpainted += 1
+                    else:
+                        repaired_crop = cv2.inpaint(crop_rgb, crop_mask, 5, cv2.INPAINT_TELEA)
+                        fallback_inpainted += 1
+
+                    target = crop_mask > 127
+                    repair_rgba[cy1:cy2, cx1:cx2, :3][target] = repaired_crop[target]
+                    repair_rgba[cy1:cy2, cx1:cx2, 3][target] = 255
+            finally:
+                if LOW_MEM_MODE:
+                    self._unload_all()
 
         elapsed_ms = int((time.time() - t0) * 1000)
         return {
@@ -318,7 +364,7 @@ class VisionEngine:
             },
         }
 
-    def _inpaint_lama_onnx(self, crop_rgb: np.ndarray, crop_mask: np.ndarray, size=512):
+    def _inpaint_lama_onnx(self, sess, crop_rgb: np.ndarray, crop_mask: np.ndarray, size=512):
         ch, cw = crop_rgb.shape[:2]
         img_res = cv2.resize(crop_rgb, (size, size), interpolation=cv2.INTER_AREA)
         mask_res = cv2.resize(crop_mask, (size, size), interpolation=cv2.INTER_NEAREST)
@@ -326,9 +372,9 @@ class VisionEngine:
         img_tensor = np.transpose(img_res.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
         mask_tensor = (mask_res.astype(np.float32) > 127).astype(np.float32)[None, None, ...]
 
-        inputs = self.lama_sess.get_inputs()
+        inputs = sess.get_inputs()
         feed = {inputs[0].name: img_tensor, inputs[1].name: mask_tensor}
-        out = self.lama_sess.run(None, feed)[0][0]
+        out = sess.run(None, feed)[0][0]
         out = np.transpose(out, (1, 2, 0))
         if out.max() <= 1.5:
             out = np.clip(out * 255.0, 0, 255).astype(np.uint8)
@@ -380,7 +426,6 @@ def decode_data_url_to_mask(data_url: str) -> np.ndarray:
     raw = data_url.split(",", 1)[1] if "," in data_url else data_url
     img = Image.open(io.BytesIO(base64.b64decode(raw))).convert("RGBA")
     arr = np.array(img)
-    # 兼容白底灰度掩码与透明底洋红/红色掩码
     if arr[:, :, 3].min() < 250:
         return (arr[:, :, 3] > 30).astype(np.uint8) * 255
     return (arr[:, :, 0] > 127).astype(np.uint8) * 255
@@ -390,7 +435,7 @@ def encode_mask_png_data_url(mask_u8: np.ndarray) -> str:
     h, w = mask_u8.shape[:2]
     rgba = np.zeros((h, w, 4), dtype=np.uint8)
     hit = mask_u8 > 127
-    rgba[hit] = [255, 64, 129, 175]  # 半透明洋红，前端可直接叠加预览
+    rgba[hit] = [255, 64, 129, 175]
     buf = io.BytesIO()
     Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", optimize=True)
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
@@ -459,7 +504,7 @@ def main():
     port = int(os.environ.get("WORKER_PORT", "8765"))
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer((host, port), WorkerHandler)
-    print(f"[Open Translator Worker] 已启动: http://{host}:{port}")
+    print(f"[Open Translator Worker] 已启动: http://{host}:{port} (low_mem={LOW_MEM_MODE})")
     print(f"[Open Translator Worker] 模型目录: {MODELS_DIR}")
     server.serve_forever()
 

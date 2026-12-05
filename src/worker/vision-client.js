@@ -21,17 +21,17 @@ async function callWorker(workerUrl, path, { method = 'GET', body = null, timeou
     try {
       data = JSON.parse(text);
     } catch {
-      throw new Error(`手机节点返回非 JSON (HTTP ${res.status}): ${text.slice(0, 200)}`);
+      throw new Error(`视觉节点返回非 JSON (HTTP ${res.status}): ${text.slice(0, 200)}`);
     }
     if (!res.ok || data.error) {
-      throw new Error(data.error || `手机节点错误 (HTTP ${res.status})`);
+      throw new Error(data.error || `视觉节点错误 (HTTP ${res.status})`);
     }
     return data;
   } catch (err) {
     if (err.name === 'AbortError') {
-      throw new Error(`连接手机节点超时 (${endpoint})`);
+      throw new Error(`连接视觉节点超时 (${endpoint})`);
     }
-    throw new Error(`无法连接手机视觉节点 (${endpoint}): ${err.message}`);
+    throw new Error(`无法连接本地视觉节点 (${endpoint}): ${err.message}`);
   } finally {
     clearTimeout(timer);
   }

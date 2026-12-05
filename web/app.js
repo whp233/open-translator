@@ -556,7 +556,7 @@ function renderBoxList() {
   const page = currentPage();
   const boxes = page?.boxes || [];
   if (boxes.length === 0) {
-    els.boxList.innerHTML = '<div class="hint-box">暂无气泡框。点击顶部「1. 手机切框 (CTD)」或左侧「手动画框」添加。</div>';
+    els.boxList.innerHTML = '<div class="hint-box">暂无气泡框。点击顶部「1. 本地切框 (CTD)」或左侧「手动画框」添加。</div>';
     return;
   }
 
@@ -673,7 +673,7 @@ function autoFillWhiteBubbles() {
   }
   state.dirtyPaint = true;
   renderCanvas();
-  setStatus(`已快捷填涂 ${count} 个气泡（复杂网点推荐用「3. 手机修图 (LaMa)」或仿制图章）`);
+  setStatus(`已快捷填涂 ${count} 个气泡（复杂网点推荐用「3. 本地修图 (LaMa)」或仿制图章）`);
 }
 
 function getCanvasPoint(e) {
@@ -769,7 +769,7 @@ function bindEvents() {
     const page = currentPage();
     if (!page) return setStatus('请先导入并选中一页漫画');
     els.detectWorkerBtn.disabled = true;
-    setStatus('正在调用手机节点检测气泡与像素文字掩码...');
+    setStatus('正在调用视觉节点检测气泡与像素文字掩码...');
     try {
       const res = await api('/api/worker/detect', {
         method: 'POST',
@@ -788,7 +788,7 @@ function bindEvents() {
       renderBoxList();
       setStatus(`切框完成 (${res.engine}, ${res.elapsedMs}ms)：检测到 ${page.boxes.length} 个气泡`);
     } catch (err) {
-      setStatus(`手机切框失败: ${err.message}`);
+      setStatus(`本地切框失败: ${err.message}`);
     } finally {
       els.detectWorkerBtn.disabled = false;
     }
@@ -797,7 +797,7 @@ function bindEvents() {
   // 2. 编号气泡拼图 OCR（根治整页退化与复读）
   els.collageOcrBtn.addEventListener('click', async () => {
     const page = currentPage();
-    if (!page || !page.boxes.length) return setStatus('请先用「1. 手机切框」或「手动画框」框出气泡');
+    if (!page || !page.boxes.length) return setStatus('请先用「1. 本地切框」或「手动画框」框出气泡');
     els.collageOcrBtn.disabled = true;
     setStatus('正在生成白底编号气泡拼图并调用云端 OCR...');
     try {
@@ -836,7 +836,7 @@ function bindEvents() {
     const page = currentPage();
     if (!page) return setStatus('请先导入并选中一页漫画');
     els.inpaintWorkerBtn.disabled = true;
-    setStatus('正在调用手机节点执行分级修图（纯白填涂 + 复杂背景局部 LaMa）...');
+    setStatus('正在调用视觉节点执行分级修图（纯白填涂 + 复杂背景局部 LaMa）...');
     try {
       const res = await api('/api/worker/inpaint', {
         method: 'POST',
@@ -852,9 +852,9 @@ function bindEvents() {
       await loadLayerIfExists(page.autoInpaintFile, 'auto', autoCtx);
       renderCanvas();
       const s = res.stats || {};
-      setStatus(`手机修图完成 (${s.elapsedMs || 0}ms)：纯色无损 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
+      setStatus(`本地修图完成 (${s.elapsedMs || 0}ms)：纯色无损 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
     } catch (err) {
-      setStatus(`手机修图失败: ${err.message}`);
+      setStatus(`本地修图失败: ${err.message}`);
     } finally {
       els.inpaintWorkerBtn.disabled = false;
     }
@@ -939,10 +939,10 @@ function bindEvents() {
     }
   });
 
-  // 测试手机节点连通性
+  // 测试视觉节点连通性
   els.testWorkerBtn.addEventListener('click', async () => {
     const url = els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765';
-    els.workerStatusBox.textContent = '正在检测手机节点...';
+    els.workerStatusBox.textContent = '正在检测视觉节点...';
     try {
       const info = await api(`/api/worker/health?url=${encodeURIComponent(url)}`);
       const ctd = info.models?.ctd ? '已加载' : '未下载(OpenCV兜底)';

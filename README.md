@@ -1,40 +1,33 @@
-# Open Translator (v0.2 混合架构版)
+# Open Translator (v0.2.1 单机低内存 + 混合架构版)
 
-贴近原生汉化组工作流的轻量级漫画/本子翻译工作台。专为 **4GB 内存 PC + 手机 Termux 分布式算力** 设计：
+贴近原生汉化组工作流的轻量级漫画/本子翻译工作台。专为 **4GB 内存 Windows PC 单机直接跑** 优化（无需折腾手机或 USB），同时保留远程节点扩展能力：
 
-- **PC 端（零 npm 依赖 + 原生 Canvas 前端）**：仅占 ~150MB 内存，负责图源管理、气泡编号拼图、双修补层精修（含网点**仿制图章**与触控笔刷）、汉化组翻校双栏与竖排**纵中横（`！？`）**嵌字导出。
-- **手机 Termux 节点（`worker/`）**：运行 `comic-text-detector` ONNX（切气泡 + 像素级文字掩码）与分级局部 `LaMa` 背景修补（纯白气泡像素掩码无损填白，渐变/网点/拟声词局部裁切修补），通过 USB `adb forward` 直连电脑。
-- **云端拼图 OCR + 翻校**：把切好的气泡加上留白排成 1 张纯白底 `[#1] [#2]...` 编号拼图发给 DeepSeek OCR，彻底解决整页密集分镜下的单框退化与复读循环，单页仍仅计 1 张费用。
+- **4GB 内存友好设计**：`worker/server.py` 默认开启 `OT_LOW_MEM=1`，**按需单模型懒加载**（切框时只载入 CTD，修图时释放 CTD 再载入 LaMa，用完立即 `gc.collect()` 并禁用 ONNX 内存池驻留），把峰值内存稳压在 ~500–700MB。
+- **编号气泡拼图 OCR**：PC Canvas 自动把切好的气泡加上留白排成 1 张纯白底 `[#1] [#2]...` 拼图发给 DeepSeek OCR，彻底解决整页密集分镜的单框退化与复读循环，单页仅计 1 张费用。
+- **双修补层 + 网点仿制图章 + 纵中横嵌字**：纯白气泡按像素掩码无损填白，网点/渐变/拟声词局部裁切送 LaMa 写入独立 `AI 修补层`，配合触控屏**仿制图章**与竖排 `！？` 纵中横完成原生汉化组精修。
 
-## 快速启动
+## Windows 单机一键启动
 
-### 1. 电脑端（Node 18.18+ / Node 24，无需 `npm install`）
-
-```bash
-cp .env.example .env   # 可选：填入 DEEPSEEK_API_KEY，也可直接在网页「设置」填写
-npm start
-```
-
-打开 `http://127.0.0.1:3210`。
-
-### 2. 手机 Termux 算力节点（详见 `worker/README_TERMUX.md`）
+环境要求：Node.js 18.18+（推荐 Node 24，无需 `npm install`）+ Python 3.10+。
 
 ```bash
-# 手机 Termux 内
-cd open-translator/worker
-python download_models.py   # 下载 comictextdetector.pt.onnx 与 lama_large_512px.onnx
-python server.py
+# 1. 安装本地视觉节点依赖（只需执行一次）
+pip install numpy pillow opencv-python onnxruntime
 
-# 电脑终端（USB 直连）
-adb forward tcp:8765 tcp:8765
+# 2. 下载 CTD 切框与 LaMa 修图 ONNX 权重（默认走 hf-mirror）
+python worker/download_models.py
+
+# 3. 双击 start-windows.bat（或分别运行 python worker/server.py 与 npm start）
 ```
+
+启动后浏览器会自动打开 `http://127.0.0.1:3210`，在右上角「设置 / 视觉节点」填入 DeepSeek API Key 即可开始。
 
 ## 推荐汉化流程
 
-1. **导入图源** → 点 **「1. 手机切框 (CTD)」** 获取气泡框与像素级文字掩码；必要时手动画框补选拟声词。
+1. **导入图源** → 点 **「1. 本地切框 (CTD)」** 获取气泡框与像素级文字掩码（i5-3470 约 5–10 秒/页，期间界面不卡顿）。
 2. 点 **「2. 拼图 OCR」** → 自动生成白底编号拼图并回填每条气泡的日文原文。
-3. 点 **「3. 手机修图 (LaMa)」** → 生成独立的 `AI 修补层`；若网点区有局部糊块，切 **「擦 AI 修图」** 或用 **「仿制图章」**（Alt+点击或触控设取样点）从旁边吸取网点刷平。
-4. 在右侧配置术语表 → 点 **「4. AI 初翻」** 并逐条校对、切换样式预设（对话 / 独白 / 爆发 / 拟声）与自动适框字号 → 点 **「5. 导出 PNG」**。
+3. 点 **「3. 本地修图 (LaMa)」** → 纯白气泡毫秒级无损填白，渐变/网点/拟声词局部修补并写入独立 `AI 修补层`；若网点有局部糊块，用 **「擦 AI 修图」** 或 **「仿制图章」** 补平。
+4. 在右侧配置术语表 → 点 **「4. AI 初翻」** 校对、切换样式预设（对话 / 独白 / 爆发 / 拟声）与自动适框字号 → 点 **「5. 导出 PNG」**。
 
 ## 运行测试
 
