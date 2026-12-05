@@ -313,22 +313,28 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         async function poolWorker() {
           while (nextIdx < boxes.length) {
             const idx = nextIdx++;
-            const crop = crops.find((c) => c.index === idx);
-            if (!crop || !crop.dataUrl) { results[idx] = { text: '', via: 'skip' }; continue; }
-            const buf = Buffer.from(crop.dataUrl.split(',')[1], 'base64');
+            const parts = crops
+              .filter((c) => c.index === idx && c.dataUrl)
+              .sort((a, b) => (a.sub || 0) - (b.sub || 0));
+            if (!parts.length) { results[idx] = { text: '', via: 'skip' }; continue; }
             try {
+              const texts = [];
               let via = 'text';
-              let out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
-              if (!out.text) {
-                const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
-                if (rich.text) { out = rich; via = 'rich'; }
+              for (const crop of parts) {
+                const buf = Buffer.from(crop.dataUrl.split(',')[1], 'base64');
+                let out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
+                if (!out.text) {
+                  const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
+                  if (rich.text) { out = rich; via = via === 'text' ? 'rich' : via; }
+                }
+                if (out.usage) {
+                  totalUsage.prompt_tokens += out.usage.prompt_tokens || 0;
+                  totalUsage.completion_tokens += out.usage.completion_tokens || 0;
+                  totalUsage.total_tokens += out.usage.total_tokens || 0;
+                }
+                if (out.text) texts.push(out.text);
               }
-              if (out.usage) {
-                totalUsage.prompt_tokens += out.usage.prompt_tokens || 0;
-                totalUsage.completion_tokens += out.usage.completion_tokens || 0;
-                totalUsage.total_tokens += out.usage.total_tokens || 0;
-              }
-              results[idx] = { text: out.text, via };
+              results[idx] = { text: texts.join('\n'), via };
             } catch (err) {
               results[idx] = { text: '', via: 'error', error: String(err.message || err) };
             }

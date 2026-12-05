@@ -200,6 +200,23 @@ export async function ocrSingleImage({
         .trim();
       if (/^(?:text|image|title|sub_title|table|equation|caption|footnote|header|footer)$/i.test(clean)) clean = '';
     }
+    // 竖排文字逐字成行的 OCR 输出（"マ\nド\nロ…"）折叠回一行
+    {
+      const lines = clean.split('\n');
+      const folded = [];
+      for (const line of lines) {
+        const t = line.trim();
+        const prev = folded.length ? folded[folded.length - 1].trim() : '';
+        if (t.length === 1 && prev.length === 1) {
+          folded[folded.length - 1] = prev + t;
+        } else if (t.length === 1 && prev.length === 0 && folded.length) {
+          folded[folded.length - 1] = t;
+        } else {
+          folded.push(line);
+        }
+      }
+      clean = folded.join('\n');
+    }
     return { text: clean, usage: payload.usage || null };
   } finally {
     clearTimeout(timer);

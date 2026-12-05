@@ -480,17 +480,52 @@ class VisionEngine:
                 nh_px = max(8, int(round(crop.shape[0] * scale)))
                 interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
                 crop = cv2.resize(crop, (nw_px, nh_px), interpolation=interp)
-            ok, buf = cv2.imencode(".png", cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
-            if not ok:
-                results.append({"index": idx, "dataUrl": "", "width": 0, "height": 0})
-                continue
-            results.append({
-                "index": idx,
-                "dataUrl": "data:image/png;base64," + base64.b64encode(buf).decode("ascii"),
-                "width": int(crop.shape[1]),
-                "height": int(crop.shape[0]),
-            })
+            # 双列竖排拆分：高瘦框内若有贯穿纵向的空白列，拆成右→左两列分别输出，
+            # 避免封面/扉页标题+副标题同框后被 OCR 按行横向跨列读取成逐字交错乱码
+            parts = self._split_vertical_columns(crop)
+            for sub_idx, part in enumerate(parts):
+                ok, buf = cv2.imencode(".png", cv2.cvtColor(part, cv2.COLOR_RGB2BGR))
+                if not ok:
+                    results.append({"index": idx, "sub": sub_idx, "dataUrl": "", "width": 0, "height": 0})
+                    continue
+                results.append({
+                    "index": idx,
+                    "sub": sub_idx,
+                    "dataUrl": "data:image/png;base64," + base64.b64encode(buf).decode("ascii"),
+                    "width": int(part.shape[1]),
+                    "height": int(part.shape[0]),
+                })
         return results
+
+    @staticmethod
+    def _split_vertical_columns(crop, min_gap=8):
+        """高瘦竖排框 → 找中间贯穿的空白列（无墨），拆成 [右列, 左列]；否则原样返回。"""
+        h, w = crop.shape[:2]
+        if h < 120 or w < 60 or h < 1.8 * w:
+            return [crop]
+        gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+        ink = (gray < 140)
+        col_ink = ink.sum(axis=0)
+        empty = col_ink <= max(1, int(h * 0.02))
+        best_len, best_s, best_e = 0, -1, -1
+        run_s = None
+        for x in range(int(w * 0.2), max(int(w * 0.8), int(w * 0.2) + 1)):
+            if empty[x]:
+                if run_s is None:
+                    run_s = x
+                if x - run_s + 1 > best_len:
+                    best_len, best_s, best_e = x - run_s + 1, run_s, x + 1
+            else:
+                run_s = None
+        if best_len < min_gap:
+            return [crop]
+        left_ink = ink[:, :best_s]
+        right_ink = ink[:, best_e:]
+        ok_left = left_ink.size > 0 and left_ink.mean() >= 0.02 and left_ink.sum() >= 0.2 * h
+        ok_right = right_ink.size > 0 and right_ink.mean() >= 0.02 and right_ink.sum() >= 0.2 * h
+        if not (ok_left and ok_right):
+            return [crop]
+        return [crop[:, best_e:], crop[:, :best_s]]
 
 
 def sort_manga_boxes(boxes, img_w, img_h):
