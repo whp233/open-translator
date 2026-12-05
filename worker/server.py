@@ -215,11 +215,11 @@ class VisionEngine:
                 for idx in np.array(keep).flatten():
                     x, y, bw, bh = raw_boxes[idx]
                     boxes.append({
-                        "x": round(x / w, 4),
-                        "y": round(y / h, 4),
-                        "w": round(bw / w, 4),
-                        "h": round(bh / h, 4),
-                        "confidence": round(raw_scores[idx], 3),
+                        "x": round(float(x) / w, 4),
+                        "y": round(float(y) / h, 4),
+                        "w": round(float(bw) / w, 4),
+                        "h": round(float(bh) / h, 4),
+                        "confidence": round(float(raw_scores[idx]), 3),
                     })
         return boxes, full_mask
 

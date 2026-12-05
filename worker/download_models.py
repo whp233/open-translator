@@ -16,7 +16,7 @@ HF_BASE = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com").rstrip("/")
 FILES = [
     (
         "comictextdetector.pt.onnx",
-        f"{HF_BASE}/ogkalu/comic-text-and-bubble-detector/resolve/main/comictextdetector.pt.onnx",
+        f"{HF_BASE}/mayocream/comic-text-detector-onnx/resolve/main/comic-text-detector.onnx",
         "漫画气泡检测 + 像素级文字掩码 (约 90MB)",
     ),
     (
