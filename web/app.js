@@ -7,6 +7,8 @@ const PRESETS = {
   sfx: { font: '"Microsoft YaHei", "Heiti SC", sans-serif', weight: '900', fill: '#111111', stroke: '#ffffff', strokeWidth: 6 },
 };
 
+const STATUS_COLOR = { pending: '#5d6578', draft: '#b9791a', proofread: '#1f8f5f', question: '#d64545', sel: '#4351d6' };
+
 const state = {
   projects: [],
   project: null,
@@ -84,6 +86,12 @@ const els = {
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
   envKeyHint: document.getElementById('envKeyHint'),
   rawOcrOutput: document.getElementById('rawOcrOutput'),
+  runAllBtn: document.getElementById('runAllBtn'),
+  pipeline: document.getElementById('pipeline'),
+  boxSummary: document.getElementById('boxSummary'),
+  settingsBtn: document.getElementById('settingsBtn'),
+  closeSettingsBtn: document.getElementById('closeSettingsBtn'),
+  settingsDialog: document.getElementById('settingsDialog'),
 };
 
 const autoCtx = state.autoCanvas.getContext('2d');
@@ -111,6 +119,8 @@ function loadSettings() {
 
 function setStatus(msg) {
   els.statusText.textContent = msg;
+  els.statusText.dataset.tone = /失败|错误|不可用/.test(msg) ? 'error' : '';
+  renderPipeline();
 }
 
 function currentPage() {
@@ -153,6 +163,7 @@ async function init() {
   els.envKeyHint.textContent = health.hasEnvKey
     ? '服务端 .env 已检测到 DEEPSEEK_API_KEY（此处留空即可）。'
     : '服务端未配置 .env 密钥，请在此填入 DeepSeek API Key。';
+  if (!health.hasEnvKey && !state.settings.apiKey) els.settingsDialog.showModal();
 
   await refreshProjects();
   bindEvents();
@@ -204,13 +215,15 @@ function renderPageList() {
   els.pageCount.textContent = String(pages.length);
   els.pageList.innerHTML = pages
     .map((p, idx) => {
-      const active = p.id === state.pageId ? 'active' : '';
-      return `<li class="page-item ${active}" data-page-id="${p.id}">
-        <span>P${idx + 1} · ${escapeHtml(p.originalFilename)}</span>
-        <span class="page-badge">${(p.boxes || []).length}框</span>
+      const st = stageStatus(p);
+      const dots = STAGE_KEYS.map((k) => `<i class="${st[k].done ? 'on' : ''}"></i>`).join('');
+      return `<li class="page-item ${p.id === state.pageId ? 'active' : ''}" data-page-id="${p.id}" title="${escapeHtml(p.originalFilename)}">
+        <b>P${idx + 1}</b><span class="name">${escapeHtml(p.originalFilename)}</span><span class="dots">${dots}</span>
       </li>`;
     })
     .join('');
+  els.pageList.querySelector('.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  renderPipeline();
 }
 
 async function selectPage(pageId) {
@@ -333,19 +346,20 @@ function renderCanvas(exportMode = false) {
       const selected = box.id === state.selectedBoxId;
 
       c.save();
-      c.strokeStyle = selected ? '#f5b041' : '#4ecdc4';
+      const col = selected ? STATUS_COLOR.sel : (STATUS_COLOR[box.status] || STATUS_COLOR.pending);
+      c.strokeStyle = col;
       c.lineWidth = selected ? 2.5 : 1.5;
       c.strokeRect(bx, by, bw, bh);
 
       const tag = `#${box.order}`;
-      c.fillStyle = selected ? '#f5b041' : '#22201e';
+      c.fillStyle = col;
       c.fillRect(bx, Math.max(0, by - 18), 28, 18);
-      c.fillStyle = selected ? '#181716' : '#4ecdc4';
+      c.fillStyle = '#fff';
       c.font = 'bold 12px sans-serif';
       c.fillText(tag, bx + 4, Math.max(13, by - 5));
 
       if (selected) {
-        c.fillStyle = '#f5b041';
+        c.fillStyle = col;
         c.fillRect(bx + bw - 8, by + bh - 8, 12, 12);
       }
       c.restore();
@@ -557,47 +571,38 @@ function autoFitBoxFonts() {
 function renderBoxList() {
   const page = currentPage();
   const boxes = page?.boxes || [];
+  const todo = boxes.filter((b) => (b.status || 'pending') === 'pending').length;
+  const ask = boxes.filter((b) => b.status === 'question').length;
+  els.boxSummary.textContent = boxes.length
+    ? `${boxes.length} 个气泡${todo ? ` · ${todo} 待翻` : ''}${ask ? ` · ${ask} 存疑` : ''}`
+    : '';
+  renderPipeline();
   if (boxes.length === 0) {
-    els.boxList.innerHTML = '<div class="hint-box">暂无气泡框。点击顶部「1. 本地切框 (CTD)」或左侧「手动画框」添加。</div>';
+    els.boxList.innerHTML = '<div class="empty">本页还没有气泡。点顶部「处理本页」自动切框，或按 R 在画布上手动画框。</div>';
     return;
   }
-
+  const opt = (v, cur, label) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${label}</option>`;
   els.boxList.innerHTML = boxes
     .map((b) => {
-      const active = b.id === state.selectedBoxId ? 'active' : '';
-      return `<div class="box-card ${active}" data-box-id="${b.id}">
+      const st = b.status || 'pending';
+      return `<div class="box-card ${b.id === state.selectedBoxId ? 'active' : ''}" data-box-id="${b.id}" data-status="${st}">
         <div class="box-head">
           <span class="box-num">#${b.order}</span>
-          <select class="status-sel" data-field="status">
-            <option value="pending" ${b.status === 'pending' ? 'selected' : ''}>待翻</option>
-            <option value="draft" ${b.status === 'draft' ? 'selected' : ''}>初翻</option>
-            <option value="proofread" ${b.status === 'proofread' ? 'selected' : ''}>已校</option>
-            <option value="question" ${b.status === 'question' ? 'selected' : ''}>存疑</option>
-          </select>
-          <select data-field="preset" title="汉化字体样式预设">
-            <option value="dialogue" ${(b.preset || 'dialogue') === 'dialogue' ? 'selected' : ''}>对话</option>
-            <option value="thought" ${b.preset === 'thought' ? 'selected' : ''}>独白</option>
-            <option value="shout" ${b.preset === 'shout' ? 'selected' : ''}>爆发</option>
-            <option value="sfx" ${b.preset === 'sfx' ? 'selected' : ''}>拟声</option>
-          </select>
-          <select data-field="sfxMode" title="拟声词翻译：不译 = 保留原图字、不参与初翻；跟随 = 用工程级设置">
-            <option value="inherit" ${(b.sfxMode || 'inherit') === 'inherit' ? 'selected' : ''}>拟声·跟随</option>
-            <option value="translate" ${b.sfxMode === 'translate' ? 'selected' : ''}>拟声·译</option>
-            <option value="keep" ${b.sfxMode === 'keep' ? 'selected' : ''}>拟声·不译</option>
-          </select>
-          <button class="btn-del" data-action="delete" title="删除该框">删</button>
+          <select data-field="status" aria-label="状态">${opt('pending', st, '待翻')}${opt('draft', st, '初翻')}${opt('proofread', st, '已校')}${opt('question', st, '存疑')}</select>
+          <select data-field="preset" aria-label="字体样式" title="字体样式预设">${['dialogue:对话', 'thought:独白', 'shout:爆发', 'sfx:拟声'].map((s) => opt(s.split(':')[0], b.preset || 'dialogue', s.split(':')[1])).join('')}</select>
+          <button class="btn-del" data-action="delete" title="删除该框 (Delete)">删除</button>
         </div>
-        <textarea data-field="originalText" placeholder="日文原文">${escapeHtml(b.originalText || '')}</textarea>
-        <textarea data-field="translatedText" placeholder="中文译文（支持竖排 ！？ 纵中横）">${escapeHtml(b.translatedText || '')}</textarea>
-        <div class="box-controls">
-          <select data-field="writingMode">
-            <option value="vertical" ${b.writingMode === 'vertical' ? 'selected' : ''}>竖排</option>
-            <option value="horizontal" ${b.writingMode === 'horizontal' ? 'selected' : ''}>横排</option>
-          </select>
-          <label>字号 <input type="number" min="10" max="72" value="${b.fontSize || 22}" data-field="fontSize" style="width:50px;" /></label>
-          <label>描边 <input type="number" min="0" max="12" value="${b.strokeWidth ?? 3}" data-field="strokeWidth" style="width:44px;" /></label>
-          <label>旋转 <input type="number" min="-45" max="45" value="${b.rotation || 0}" data-field="rotation" style="width:48px;" />°</label>
-        </div>
+        <textarea class="src" rows="2" data-field="originalText" placeholder="日文原文">${escapeHtml(b.originalText || '')}</textarea>
+        <textarea class="dst" rows="3" data-field="translatedText" placeholder="中文译文（竖排自动处理 ！？ 纵中横）">${escapeHtml(b.translatedText || '')}</textarea>
+        <details class="adv"><summary>排版</summary>
+          <div class="adv-grid">
+            <label>方向<select data-field="writingMode">${opt('vertical', b.writingMode, '竖排')}${opt('horizontal', b.writingMode, '横排')}</select></label>
+            <label>拟声词<select data-field="sfxMode">${opt('inherit', b.sfxMode || 'inherit', '跟随工程')}${opt('translate', b.sfxMode, '翻译')}${opt('keep', b.sfxMode, '不译')}</select></label>
+            <label>字号<input type="number" min="10" max="72" value="${b.fontSize || 22}" data-field="fontSize" /></label>
+            <label>描边<input type="number" min="0" max="12" value="${b.strokeWidth ?? 3}" data-field="strokeWidth" /></label>
+            <label>旋转 °<input type="number" min="-45" max="45" value="${b.rotation || 0}" data-field="rotation" /></label>
+          </div>
+        </details>
       </div>`;
     })
     .join('');
@@ -645,6 +650,7 @@ async function saveProjectNow() {
     method: 'PUT',
     body: JSON.stringify(state.project),
   });
+  setSaveState('saved');
   setStatus('工程与双修补层已保存');
 }
 
@@ -1411,5 +1417,178 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+/* ---------- v0.3 界面层：流程状态 / 自动保存 / 工具联动 / 快捷键 / 拖拽导入 ---------- */
+const STAGE_KEYS = ['detect', 'ocr', 'inpaint', 'translate'];
+const inInput = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+
+function stageStatus(page) {
+  const boxes = page?.boxes || [];
+  const filled = boxes.filter((b) => (b.originalText || '').trim()).length;
+  const need = boxes.filter((b) => !isSfxKept(b) && (b.originalText || '').trim());
+  const translated = need.filter((b) => (b.translatedText || '').trim()).length;
+  return {
+    detect: { done: boxes.length > 0, meta: boxes.length ? `${boxes.length} 框` : '' },
+    ocr: { done: filled > 0, meta: boxes.length ? `${filled}/${boxes.length}` : '' },
+    inpaint: { done: !!page?.autoInpaintFile, meta: page?.autoInpaintFile ? '已修' : '' },
+    translate: { done: need.length > 0 && translated === need.length, meta: need.length ? `${translated}/${need.length}` : '' },
+  };
+}
+
+let pipelineSig = '';
+let runningAll = false;
+function renderPipeline(force = false) {
+  const page = currentPage();
+  const st = stageStatus(page);
+  const lis = STAGE_KEYS.map((k) => els.pipeline.querySelector(`[data-stage="${k}"]`));
+  const busy = lis.map((li) => li.querySelector('button').disabled);
+  const sig = JSON.stringify([page?.id, st, busy, runningAll]);
+  if (!force && sig === pipelineSig) return;
+  pipelineSig = sig;
+  const next = STAGE_KEYS.find((k) => !st[k].done);
+  els.pipeline.classList.toggle('no-page', !page);
+  lis.forEach((li, i) => {
+    const k = STAGE_KEYS[i];
+    li.classList.toggle('done', st[k].done);
+    li.classList.toggle('next', !!page && k === next);
+    li.classList.toggle('running', busy[i]);
+    li.querySelector('small').textContent = st[k].meta;
+  });
+  const all = !!page && !next;
+  els.runAllBtn.disabled = !page || all || runningAll || busy.some(Boolean);
+  els.runAllBtn.textContent = all ? '本页已完成' : next && next !== 'detect' ? '继续处理' : '处理本页';
+}
+const stageObserver = new MutationObserver(() => renderPipeline());
+STAGE_KEYS.forEach((k) => stageObserver.observe(els.pipeline.querySelector(`[data-stage="${k}"] button`), { attributes: true, attributeFilter: ['disabled'] }));
+
+els.runAllBtn.addEventListener('click', async () => {
+  const page = currentPage();
+  if (!page || runningAll) return;
+  const btns = { detect: els.detectWorkerBtn, ocr: els.collageOcrBtn, inpaint: els.inpaintWorkerBtn, translate: els.translatePageBtn };
+  runningAll = true;
+  renderPipeline(true);
+  try {
+    for (const k of STAGE_KEYS) {
+      if (state.pageId !== page.id) break;
+      if (stageStatus(currentPage())[k].done) continue;
+      btns[k].click();
+      await new Promise((r) => setTimeout(r, 80));
+      while (btns[k].disabled) await new Promise((r) => setTimeout(r, 200));
+      if (state.pageId !== page.id || !stageStatus(currentPage())[k].done) break;
+    }
+  } finally {
+    runningAll = false;
+    renderPipeline(true);
+  }
+});
+
+// 重新切框会覆盖已有气泡与译文，先确认
+els.detectWorkerBtn.addEventListener('click', (e) => {
+  const boxes = currentPage()?.boxes || [];
+  if (boxes.some((b) => (b.translatedText || '').trim()) && !confirm('重新切框会覆盖本页已有的气泡和译文，继续吗？')) {
+    e.stopImmediatePropagation();
+  }
+});
+
+/* 保存状态 + 自动保存 */
+let dirty = false;
+let editVer = 0;
+let saveTimer = null;
+function setSaveState(s) {
+  els.saveProjectBtn.dataset.state = s;
+  els.saveProjectBtn.querySelector('.label').textContent = { saved: '已保存', dirty: '未保存', saving: '保存中…', error: '保存失败，点此重试' }[s];
+}
+function markDirty() {
+  if (!state.project) return;
+  const v = ++editVer;
+  dirty = true;
+  setSaveState('dirty');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    setSaveState('saving');
+    try {
+      await saveProjectNow();
+      if (v === editVer) dirty = false;
+      else setSaveState('dirty');
+    } catch {
+      setSaveState('error');
+    }
+  }, 1200);
+}
+window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+els.boxList.addEventListener('input', (e) => {
+  const card = e.target.closest('[data-box-id]');
+  if (card && e.target.dataset.field === 'status') card.dataset.status = e.target.value;
+  setTimeout(() => renderPipeline(), 0);
+  markDirty();
+});
+els.boxList.addEventListener('click', (e) => { if (e.target.dataset.action === 'delete') markDirty(); });
+[els.addGlossBtn, els.sortBoxesBtn, els.autoFitFontsBtn].forEach((b) => b.addEventListener('click', markDirty));
+els.glossaryList.addEventListener('click', markDirty);
+[els.workContextInput, els.stylePromptInput].forEach((i) => i.addEventListener('input', markDirty));
+els.sfxModeSelect.addEventListener('change', markDirty);
+els.mainCanvas.addEventListener('pointerup', () => { if (['move', 'resize', 'draw'].includes(state.drag?.type)) markDirty(); });
+window.addEventListener('keydown', (e) => {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedBoxId && !inInput()) markDirty();
+});
+
+/* 工具联动：选项条只显示当前工具相关的设置 */
+function syncToolUI() {
+  document.body.dataset.tool = state.tool;
+  els.toolGrid.querySelectorAll('.tool-btn').forEach((b) =>
+    b.classList.toggle('active', b.dataset.tool === state.tool || (b.dataset.tool === 'eraser' && state.tool === 'erase_auto')));
+  document.querySelectorAll('[data-for]').forEach((el) => { el.hidden = !el.dataset.for.split(' ').includes(state.tool); });
+  document.querySelectorAll('[data-erase]').forEach((b) => b.classList.toggle('active', b.dataset.erase === state.tool));
+  els.mainCanvas.style.cursor = state.tool === 'select' ? 'default' : 'crosshair';
+}
+els.toolGrid.addEventListener('click', () => setTimeout(syncToolUI, 0));
+els.pickCloneBtn.addEventListener('click', () => setTimeout(syncToolUI, 0));
+document.querySelectorAll('[data-erase]').forEach((b) => b.addEventListener('click', () => {
+  state.tool = b.dataset.erase;
+  syncToolUI();
+  setStatus(state.tool === 'eraser' ? '橡皮：擦除人工精修层' : '橡皮：擦除 AI 修补层，露出原图');
+}));
+syncToolUI();
+
+/* 快捷键：V 选择 / R 画框 / B 笔刷 / S 图章 / E 橡皮 / [ ] 调大小 */
+const TOOL_KEYS = { v: 'select', r: 'draw', b: 'brush', s: 'clone', e: 'eraser' };
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || inInput() || els.settingsDialog.open) return;
+  const k = e.key.toLowerCase();
+  if (TOOL_KEYS[k]) {
+    if (k === 'e' && state.tool === 'erase_auto') return;
+    els.toolGrid.querySelector(`[data-tool="${TOOL_KEYS[k]}"]`).click();
+  } else if (k === '[' || k === ']') {
+    els.brushSizeInput.value = Number(els.brushSizeInput.value) + (k === ']' ? 4 : -4);
+    els.brushSizeInput.dispatchEvent(new Event('input'));
+  }
+});
+
+/* 拖拽导入（按文件名自然排序） */
+['dragenter', 'dragover'].forEach((t) => els.canvasViewport.addEventListener(t, (e) => {
+  if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); els.canvasViewport.classList.add('dragging'); }
+}));
+['dragleave', 'drop'].forEach((t) => els.canvasViewport.addEventListener(t, () => els.canvasViewport.classList.remove('dragging')));
+els.canvasViewport.addEventListener('drop', (e) => {
+  const files = Array.from(e.dataTransfer?.files || [])
+    .filter((f) => f.type.startsWith('image/'))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (!files.length) return;
+  e.preventDefault();
+  const dt = new DataTransfer();
+  files.forEach((f) => dt.items.add(f));
+  els.imageUploadInput.files = dt.files;
+  els.imageUploadInput.dispatchEvent(new Event('change'));
+});
+
+/* 设置对话框 + 弹层收起 */
+els.settingsBtn.addEventListener('click', () => els.settingsDialog.showModal());
+els.closeSettingsBtn.addEventListener('click', () => els.settingsDialog.close());
+els.saveSettingsBtn.addEventListener('click', () => els.settingsDialog.close());
+els.settingsDialog.addEventListener('click', (e) => { if (e.target === els.settingsDialog) els.settingsDialog.close(); });
+document.addEventListener('click', (e) => {
+  document.querySelectorAll('details.pop[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+});
 
 init().catch((err) => setStatus(`初始化失败: ${err.message}`));
