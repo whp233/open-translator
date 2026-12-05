@@ -9,11 +9,13 @@ function extractJsonObject(text) {
 }
 
 /**
- * 整页/整话带上下文与术语表的汉化组风格初翻。
+ * 整页/整话带上下文、作品世界观知识与术语表的汉化组风格初翻。
  */
 export async function translateMangaBoxes({
   boxes,
   glossary = [],
+  workContext = '',
+  projectName = '',
   stylePrompt = '',
   sourceLang = '日语',
   targetLang = '简体中文',
@@ -36,11 +38,16 @@ export async function translateMangaBoxes({
         .join('\n')
     : '（暂无指定术语表）';
 
+  const contextHint = [workContext, projectName].filter(Boolean).join(' / ');
+
   const systemPrompt = [
     `你是一位资深漫画汉化组的翻译兼校对，负责将${sourceLang}漫画台词翻译成自然、地道、贴合气泡口语节奏的${targetLang}。`,
+    contextHint
+      ? `【作品与世界观背景】${contextHint}。请主动调用你对这部作品（游戏/动漫/轻小说）的世界知识，严格使用角色、阵营、地点与技能的官方中文译名（例如《明日方舟 / Arknights》中 Mudrock / マドロック 必须译为「泥岩」，严禁生硬音译为“马德洛克”），并贴合原作角色性格与口癖。`
+      : '请结合台词与常见 ACG 作品世界知识，若能识别出具体原作与角色，优先采用官方中文译名，避免生硬音译。',
     '要求：',
     '1. 结合整页上下气泡语境补全省略主语，避免生硬机翻腔。',
-    '2. 严格遵守用户提供的角色术语表与称呼设定。',
+    '2. 严格遵守用户提供的角色术语表与称呼设定（术语表优先级高于通用译名）。',
     '3. 译文尽量精炼，适配漫画气泡排版；拟声词/拟态词可译为自然中文拟声词。',
     '4. translations 数组必须与输入 bubbles 数组逐项一一对应、顺序完全一致，数量相等，不得合并、拆分、跳过或调换任何条目。',
     '5. 必须严格输出合法 JSON 对象，结构为：{"translations":[{"id":"气泡ID","text":"译文","note":"可选校对备注，无则留空"}]}。',
@@ -50,6 +57,7 @@ export async function translateMangaBoxes({
     .join('\n');
 
   const inputPayload = {
+    workContext: contextHint || '未指定',
     glossary: glossaryBlock,
     bubbles: activeBoxes.map((b) => ({
       id: b.id,
@@ -101,8 +109,6 @@ export async function translateMangaBoxes({
     const translations = Array.isArray(parsed.translations) ? parsed.translations : [];
 
     // 双保险映射：id 优先，校验不过才退回按下标对齐。
-    // 注：框 id 是按 OCR 检测顺序分配的（与阅读序号不同），实测模型回写 id 可信；
-    // 但跨批次/长列表时模型可能漏写 id 或写错，此时下标对齐兜底。
     const inputIds = new Set(activeBoxes.map((b) => String(b.id)));
     const returned = translations.filter((item) => item && item.id != null);
     const idEchoValid =
@@ -136,6 +142,82 @@ export async function translateMangaBoxes({
     return {
       translations: mapped,
       usage: data.usage || null,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 根据用户提供的作品背景/工程名和当前页原文，调用模型世界知识自动生成角色与专有名词术语表。
+ */
+export async function extractWorkGlossary({
+  workContext = '',
+  projectName = '',
+  sampleTexts = [],
+  apiKey,
+  baseUrl = DEFAULT_BASE_URL,
+  model = DEFAULT_MODEL,
+  timeoutMs = 90000,
+}) {
+  if (!apiKey) {
+    throw new Error('缺少 DEEPSEEK_API_KEY，请在 .env 或界面「设置」中填入 API Key。');
+  }
+
+  const endpoint = `${baseUrl.replace(/\/$/, '')}/chat/completions`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content:
+              '你是资深 ACG 汉化组校对。请根据用户提供的作品背景、工程标题及样本文本，调用你的世界知识识别原作，提取可能出现的角色日文/英文名及官方简体中文译名、专有名词与角色口吻说明。严格输出 JSON：{"detectedWork":"识别到的作品中文名","glossary":[{"source":"日文或英文原词","target":"官方中文译名","note":"角色人设/口吻简注"}]}。只输出确定性高的条目，最多 15 条。',
+          },
+          {
+            role: 'user',
+            content: JSON.stringify(
+              {
+                workContext,
+                projectName,
+                sampleTexts: (sampleTexts || []).slice(0, 30),
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      }),
+      signal: controller.signal,
+    });
+
+    const data = await res.json();
+    if (!res.ok || data?.error) {
+      throw new Error(`术语提取失败: ${data?.error?.message || `HTTP ${res.status}`}`);
+    }
+    const parsed = extractJsonObject(data?.choices?.[0]?.message?.content || '{}');
+    return {
+      detectedWork: String(parsed.detectedWork || ''),
+      glossary: Array.isArray(parsed.glossary)
+        ? parsed.glossary
+            .filter((g) => g && g.source && g.target)
+            .map((g) => ({
+              source: String(g.source).trim(),
+              target: String(g.target).trim(),
+              note: String(g.note || '').trim(),
+            }))
+        : [],
     };
   } finally {
     clearTimeout(timer);

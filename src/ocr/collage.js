@@ -1,22 +1,92 @@
+function stripHtmlTags(str) {
+  return String(str || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+
+/**
+ * 兜底解析 DeepSeek OCR 把多列拼图误识别为 HTML <table> 的情况：
+ * 例如 <tr><td>[#1]</td><td>[#2]</td></tr><tr><td>文本1</td><td>文本2</td></tr>
+ */
+function tryParseHtmlTableCollage(text, boxIds) {
+  if (!/<table\b/i.test(text)) return null;
+  const rows = [];
+  const trRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let trMatch;
+  while ((trMatch = trRegex.exec(text)) !== null) {
+    const cells = [];
+    const tdRegex = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+    let tdMatch;
+    while ((tdMatch = tdRegex.exec(trMatch[1])) !== null) {
+      cells.push(stripHtmlTags(tdMatch[1]));
+    }
+    if (cells.length > 0) rows.push(cells);
+  }
+  if (rows.length < 2) return null;
+
+  const byOrder = new Map();
+  for (let r = 0; r < rows.length - 1; r++) {
+    const headerRow = rows[r];
+    const dataRow = rows[r + 1];
+    let matchedInRow = 0;
+    headerRow.forEach((cell, colIdx) => {
+      const m = cell.match(/(?:BUBBLE\s*|#)(\d{1,3})/i);
+      if (m) {
+        const num = Number(m[1]);
+        if (num >= 1 && num <= boxIds.length && colIdx < dataRow.length) {
+          const val = dataRow[colIdx].trim();
+          if (val) {
+            byOrder.set(num, val);
+            matchedInRow++;
+          }
+        }
+      }
+    });
+    if (matchedInRow > 0) r++; // 跳过已配对的数据行
+  }
+
+  return byOrder.size > 0 ? byOrder : null;
+}
+
 /**
  * 解析「编号气泡拼图（Contact Sheet）」的 OCR 文本。
- * 拼图上的每个气泡上方都印有清晰标签 `[[1]]` / `[#1]` / `#1`，
- * 此解析器将纯文本切分并精准映射回对应的气泡 boxId，同时清洗残留标记。
+ * 支持：
+ * 1) 推荐单列纵排格式 `=== BUBBLE 1 ===`
+ * 2) `[#1]` / `#1` / `【#1】` 编号标记
+ * 3) 兼容 DeepSeek OCR 偶尔输出的 HTML `<table>` 表格结构
  */
 export function parseCollageOcrText(rawText, boxIds = []) {
-  const cleaned = String(rawText || '')
+  const raw = String(rawText || '')
     .replace(/<[｜|]ref[｜|]>[\s\S]*?<[｜|]\/ref[｜|]>\s*<[｜|]box[｜|]>[\s\S]*?<[｜|]\/box[｜|]>/g, '\n')
     .replace(/\r\n/g, '\n')
     .trim();
 
-  if (!cleaned || boxIds.length === 0) return [];
+  if (!raw || boxIds.length === 0) return [];
 
-  // 优先按显式编号标记切分：支持 [#1], [1], #1, 【#1】, 1) 等格式
-  const markerRegex = /(?:^|\n)\s*(?:[\[【]\s*#?(\d{1,3})\s*[\]】]|#\s*(\d{1,3})\b)\s*[:：]?\s*/g;
+  // 1. 先检查是否被 OCR 识别成了 HTML 表格
+  const tableMap = tryParseHtmlTableCollage(raw, boxIds);
+  if (tableMap) {
+    return boxIds.map((id, idx) => ({
+      id,
+      order: idx + 1,
+      text: tableMap.get(idx + 1) || '',
+    }));
+  }
+
+  const cleaned = stripHtmlTags(raw);
+
+  // 2. 按显式编号标记切分：支持 === BUBBLE 1 ===, BUBBLE 1, [#1], [1], #1, 【#1】
+  const markerRegex = /(?:^|\n)\s*(?:={2,}\s*BUBBLE\s*#?(\d{1,3})\s*={2,}|BUBBLE\s*#?(\d{1,3})\b|[\[【]\s*#?(\d{1,3})\s*[\]】]|#\s*(\d{1,3})\b)\s*[:：]?\s*/gi;
   const hits = [];
   let m;
   while ((m = markerRegex.exec(cleaned)) !== null) {
-    const num = Number(m[1] || m[2]);
+    const num = Number(m[1] || m[2] || m[3] || m[4]);
     if (num >= 1 && num <= boxIds.length) {
       hits.push({ num, start: m.index, contentStart: markerRegex.lastIndex });
     }
@@ -33,7 +103,7 @@ export function parseCollageOcrText(rawText, boxIds = []) {
       }
     }
   } else {
-    // 若 OCR 漏掉了编号标签，按空行分段顺序兜底映射
+    // 3. 兜底按空行分段映射
     const paras = cleaned
       .split(/\n{2,}/)
       .map((s) => s.trim())

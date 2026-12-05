@@ -110,6 +110,11 @@
 
       <!-- Tab 2: 术语表 -->
       <div class="tab-pane" id="tab-glossary">
+        <label class="field-label">作品背景 / IP（留空则自动参考工程标题）
+          <input id="workContextInput" placeholder="例：明日方舟 Arknights，角色：泥岩(Mudrock)" />
+        </label>
+        <button id="extractGlossBtn" class="btn-accent" style="font-size:12px;">AI 按作品背景自动提取术语表</button>
+        <div class="section-title" style="margin-top:6px;">手动添加术语</div>
         <div class="glossary-form">
           <input id="glossSource" placeholder="原词（如：先輩 / フレン）" />
           <input id="glossTarget" placeholder="译名（如：学长 / 芙莲）" />

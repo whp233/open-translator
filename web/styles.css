@@ -39,6 +39,8 @@ body {
   flex-shrink: 0;
 }
 
+#projectSelect { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-viewport.panning, .canvas-viewport.panning #mainCanvas { cursor: grabbing !important; }
 .brand, .workflow-actions {
   display: flex;
   align-items: center;
@@ -86,7 +88,7 @@ button, .file-btn {
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: 210px 1fr 370px;
+  grid-template-columns: 192px 1fr 345px;
   min-height: 0;
 }
 
@@ -218,7 +220,8 @@ button, .file-btn {
   background: #000;
   line-height: 0;
 }
-.canvas-stack.hidden { display: none; }
+.hidden { display: none !important; }
+.canvas-stack.hidden { display: none !important; }
 
 #mainCanvas {
   display: block;

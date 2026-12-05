@@ -91,3 +91,17 @@ test('HTTP Server 工程创建、上传页面与双修补层持久化闭环', as
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('parseCollageOcrText 兼容 HTML <table> 误识别输出与 === BUBBLE N === 单列格式', () => {
+  const htmlTable = '<table><tr><td> [#1] </td><td> [#2] </td><td> [#3] </td></tr><tr><td>子供を保護したマドロック小隊</td><td>不安で眠れない？</td><td>…わかった。今夜は私が傍にいよう。</td></tr></table>';
+  const r1 = parseCollageOcrText(htmlTable, ['b_1', 'b_2', 'b_3']);
+  assert.equal(r1[0].text, '子供を保護したマドロック小隊');
+  assert.equal(r1[1].text, '不安で眠れない？');
+  assert.equal(r1[2].text, '…わかった。今夜は私が傍にいよう。');
+
+  const vertical = '=== BUBBLE 1 ===\n子供を保護した\n=== BUBBLE 2 ===\n不安で眠れない？\n=== BUBBLE 3 ===\n…わかった。';
+  const r2 = parseCollageOcrText(vertical, ['b_1', 'b_2', 'b_3']);
+  assert.equal(r2[0].text, '子供を保護した');
+  assert.equal(r2[1].text, '不安で眠れない？');
+  assert.equal(r2[2].text, '…わかった。');
+});

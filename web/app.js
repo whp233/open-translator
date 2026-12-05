@@ -68,6 +68,8 @@ const els = {
   glossTarget: document.getElementById('glossTarget'),
   glossNote: document.getElementById('glossNote'),
   addGlossBtn: document.getElementById('addGlossBtn'),
+  workContextInput: document.getElementById('workContextInput'),
+  extractGlossBtn: document.getElementById('extractGlossBtn'),
   stylePromptInput: document.getElementById('stylePromptInput'),
   glossaryList: document.getElementById('glossaryList'),
   workerUrlInput: document.getElementById('workerUrlInput'),
@@ -165,6 +167,7 @@ async function refreshProjects(selectId = null) {
 async function loadProject(projectId) {
   const { project } = await api(`/api/projects/${projectId}`);
   state.project = project;
+  els.workContextInput.value = project.workContext || '';
   els.stylePromptInput.value = project.stylePrompt || '';
   renderGlossary();
   renderPageList();
@@ -460,10 +463,11 @@ function buildBubbleCollage(boxes) {
   const img = state.rawImg;
   const W = img.naturalWidth;
   const H = img.naturalHeight;
-  const headerH = 34;
-  const cellGap = 24;
-  const cols = Math.min(3, Math.max(1, boxes.length));
+  const headerH = 38;
+  const gapY = 36;
+  const sidePad = 36;
 
+  // 单列纵排 + 无边框线，防止 DeepSeek OCR 误识别成 HTML <table>
   const crops = boxes.map((box, idx) => {
     const padX = Math.max(16, Math.round(box.w * W * 0.16));
     const padY = Math.max(16, Math.round(box.h * H * 0.16));
@@ -476,7 +480,7 @@ function buildBubbleCollage(boxes) {
 
     let scale = 1;
     if (Math.min(sw, sh) < 64) scale = 2;
-    if (Math.max(sw, sh) * scale > 480) scale = 480 / Math.max(sw, sh);
+    if (Math.max(sw, sh) * scale > 520) scale = 520 / Math.max(sw, sh);
 
     return {
       order: box.order || idx + 1,
@@ -487,15 +491,9 @@ function buildBubbleCollage(boxes) {
     };
   });
 
-  const rows = [];
-  for (let i = 0; i < crops.length; i += cols) {
-    rows.push(crops.slice(i, i + cols));
-  }
-
-  const rowWidths = rows.map((r) => r.reduce((s, c) => s + Math.max(120, c.dw) + cellGap, cellGap));
-  const rowHeights = rows.map((r) => Math.max(...r.map((c) => c.dh + headerH)) + cellGap);
-  const totalW = Math.max(400, ...rowWidths);
-  const totalH = rowHeights.reduce((s, h) => s + h, cellGap);
+  const maxW = Math.max(360, ...crops.map((c) => c.dw));
+  const totalW = maxW + sidePad * 2;
+  const totalH = crops.reduce((sum, c) => sum + headerH + c.dh + gapY, gapY);
 
   const canvas = document.createElement('canvas');
   canvas.width = totalW;
@@ -504,27 +502,15 @@ function buildBubbleCollage(boxes) {
   c.fillStyle = '#ffffff';
   c.fillRect(0, 0, totalW, totalH);
 
-  let curY = cellGap;
-  rows.forEach((row, rIdx) => {
-    let curX = cellGap;
-    for (const item of row) {
-      const boxW = Math.max(120, item.dw);
-      // 编号标题条
-      c.fillStyle = '#111111';
-      c.font = 'bold 24px monospace';
-      c.textBaseline = 'top';
-      c.fillText(`[#${item.order}]`, curX, curY);
-
-      // 裁切气泡本体 + 淡灰细边框
-      c.drawImage(img, item.sx, item.sy, item.sw, item.sh, curX, curY + headerH, item.dw, item.dh);
-      c.strokeStyle = '#cccccc';
-      c.lineWidth = 1;
-      c.strokeRect(curX, curY + headerH, item.dw, item.dh);
-
-      curX += boxW + cellGap;
-    }
-    curY += rowHeights[rIdx];
-  });
+  let curY = gapY;
+  for (const item of crops) {
+    c.fillStyle = '#111111';
+    c.font = 'bold 24px monospace';
+    c.textBaseline = 'top';
+    c.fillText(`=== BUBBLE ${item.order} ===`, sidePad, curY);
+    c.drawImage(img, item.sx, item.sy, item.sw, item.sh, sidePad, curY + headerH, item.dw, item.dh);
+    curY += headerH + item.dh + gapY;
+  }
 
   return {
     dataUrl: canvas.toDataURL('image/png'),
@@ -631,6 +617,7 @@ async function flushDirtyLayers() {
 
 async function saveProjectNow() {
   if (!state.project) return;
+  state.project.workContext = els.workContextInput.value.trim();
   state.project.stylePrompt = els.stylePromptInput.value;
   await flushDirtyLayers();
   await api(`/api/projects/${state.project.id}`, {
@@ -872,6 +859,8 @@ function bindEvents() {
         body: JSON.stringify({
           boxes: page.boxes,
           glossary: state.project.glossary || [],
+          workContext: els.workContextInput.value.trim(),
+          projectName: state.project.name || '',
           stylePrompt: els.stylePromptInput.value || '',
           baseUrl: state.settings.baseUrl,
           model: state.settings.chatModel,
@@ -1103,6 +1092,8 @@ function bindEvents() {
         state.drag = { type: 'move', box: b, offsetX: pt.nx - b.x, offsetY: pt.ny - b.y };
         renderCanvas();
         renderBoxList();
+        const cardEl = els.boxList.querySelector(`[data-box-id="${b.id}"]`);
+        if (cardEl) cardEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         return;
       }
     }
@@ -1152,6 +1143,125 @@ function bindEvents() {
     }
     if (['brush', 'eraser', 'erase_auto', 'clone'].includes(finished.type)) {
       await flushDirtyLayers();
+    }
+  });
+
+  // AI 按作品背景自动提取术语表
+  els.extractGlossBtn.addEventListener('click', async () => {
+    if (!state.project) return;
+    els.extractGlossBtn.disabled = true;
+    setStatus('正在调用模型世界知识识别作品并提取官方术语表...');
+    try {
+      const sampleTexts = (currentPage()?.boxes || []).map((b) => b.originalText).filter(Boolean);
+      const res = await api('/api/extract-glossary', {
+        method: 'POST',
+        body: JSON.stringify({
+          workContext: els.workContextInput.value.trim(),
+          projectName: state.project.name || '',
+          sampleTexts,
+          baseUrl: state.settings.baseUrl,
+          model: state.settings.chatModel,
+        }),
+      });
+      if (res.detectedWork && !els.workContextInput.value.trim()) {
+        els.workContextInput.value = res.detectedWork;
+      }
+      const existing = new Set((state.project.glossary || []).map((g) => g.source));
+      let added = 0;
+      for (const item of res.glossary || []) {
+        if (!existing.has(item.source)) {
+          state.project.glossary.push(item);
+          existing.add(item.source);
+          added++;
+        }
+      }
+      renderGlossary();
+      await saveProjectNow();
+      setStatus(`识别作品：${res.detectedWork || '已匹配'}，新增 ${added} 条官方术语`);
+    } catch (err) {
+      setStatus(`术语提取失败: ${err.message}`);
+    } finally {
+      els.extractGlossBtn.disabled = false;
+    }
+  });
+
+  // 滚轮缩放（Ctrl+滚轮）+ 空格/中键拖动画布平移
+  let spaceDown = false;
+  let panState = null;
+
+  els.canvasViewport.addEventListener('wheel', (e) => {
+    if (!state.rawImg || !e.ctrlKey) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.12 : -0.12;
+    state.zoom = Math.max(0.2, Math.min(2.5, Number((state.zoom + delta).toFixed(2))));
+    els.zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
+    renderCanvas();
+  }, { passive: false });
+
+  els.canvasViewport.addEventListener('pointerdown', (e) => {
+    if (e.button === 1 || (e.button === 0 && spaceDown)) {
+      e.preventDefault();
+      panState = {
+        x: e.clientX,
+        y: e.clientY,
+        scrollLeft: els.canvasViewport.scrollLeft,
+        scrollTop: els.canvasViewport.scrollTop,
+      };
+      els.canvasViewport.classList.add('panning');
+    }
+  }, true);
+
+  window.addEventListener('pointermove', (e) => {
+    if (!panState) return;
+    els.canvasViewport.scrollLeft = panState.scrollLeft - (e.clientX - panState.x);
+    els.canvasViewport.scrollTop = panState.scrollTop - (e.clientY - panState.y);
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (!panState) return;
+    panState = null;
+    els.canvasViewport.classList.remove('panning');
+  });
+
+  window.addEventListener('keydown', (e) => {
+    const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+    if (e.code === 'Space' && !inInput) {
+      spaceDown = true;
+      els.canvasViewport.classList.add('panning');
+      e.preventDefault();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveProjectNow();
+      return;
+    }
+    if (inInput) return;
+    if (e.key === 'Escape') {
+      state.selectedBoxId = null;
+      renderCanvas();
+      renderBoxList();
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedBoxId) {
+      const page = currentPage();
+      if (!page) return;
+      page.boxes = page.boxes.filter((b) => b.id !== state.selectedBoxId);
+      page.boxes.forEach((b, i) => { b.order = i + 1; });
+      state.selectedBoxId = null;
+      renderCanvas();
+      renderBoxList();
+      renderPageList();
+    } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const pages = state.project?.pages || [];
+      const idx = pages.findIndex((p) => p.id === state.pageId);
+      const next = idx + (e.key === 'ArrowRight' ? 1 : -1);
+      if (next >= 0 && next < pages.length) selectPage(pages[next].id);
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') {
+      spaceDown = false;
+      if (!panState) els.canvasViewport.classList.remove('panning');
     }
   });
 }

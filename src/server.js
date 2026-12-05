@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { executeOcr } from './ocr/provider.js';
 import { guessMimeType, runDeepSeekOcr } from './ocr/deepseek-ocr.js';
 import { parseCollageOcrText } from './ocr/collage.js';
-import { translateMangaBoxes } from './translate/deepseek-chat.js';
+import { translateMangaBoxes, extractWorkGlossary } from './translate/deepseek-chat.js';
 import { checkWorkerHealth, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
 import { ProjectStore } from './storage/project-store.js';
 
@@ -276,7 +276,26 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         const result = await translateMangaBoxes({
           boxes: body.boxes,
           glossary: body.glossary || [],
+          workContext: body.workContext || '',
+          projectName: body.projectName || '',
           stylePrompt: body.stylePrompt || '',
+          apiKey,
+          baseUrl,
+          model,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      // 10b. 根据作品背景与工程名自动调用世界知识提取术语表
+      if (method === 'POST' && path === '/api/extract-glossary') {
+        const body = await readJsonBody(req);
+        const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
+        const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
+        const model = body.model || process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat';
+        const result = await extractWorkGlossary({
+          workContext: body.workContext || '',
+          projectName: body.projectName || '',
+          sampleTexts: body.sampleTexts || [],
           apiKey,
           baseUrl,
           model,

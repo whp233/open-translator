@@ -261,6 +261,9 @@ class VisionEngine:
                 ink = np.logical_and(dark_pixels, cv2.dilate(roi_comp.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)
                 mask[y:y + bh, x:x + bw][ink] = 255
 
+        # 兜底检测按面积取前 35 个最像气泡的区域，防止密网点页炸出上百噪点框
+        if len(boxes) > 35:
+            boxes = sorted(boxes, key=lambda b: b['w'] * b['h'], reverse=True)[:35]
         return boxes, mask
 
     # -------------------- 2. 分级局部背景修补 --------------------
