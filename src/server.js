@@ -375,14 +375,14 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
             try {
               const texts = [];
               let via = 'text';
-              const bw = (boxes[idx].w || 0) * (page.width || 0);
-              const bh = (boxes[idx].h || 0) * (page.height || 0);
-              const wideBox = bw > 0 && bh > 0 && bw / bh > 1.15;
-              const narrowCol = bw > 0 && bh > 0 && bh / bw >= 2.5;
               for (const crop of parts) {
                 const buf = Buffer.from(crop.dataUrl.split(',')[1], 'base64');
+                const cw = Math.max(1, (crop.width || 0) - 48);
+                const ch = Math.max(1, (crop.height || 0) - 48);
+                const widePart = crop.width > 0 && crop.height > 0 && cw / ch > 1.15;
+                const narrowPart = crop.width > 0 && crop.height > 0 && ch / cw >= 2.2;
                 let out;
-                if (wideBox || narrowCol) {
+                if (widePart || narrowPart) {
                   out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
                   if (!out.text || looksFragmented(out.text)) {
                     const fb = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
@@ -395,12 +395,12 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
                   }
                 } else {
                   out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
-                  if (!out.text) {
+                  if (!out.text || looksFragmented(out.text) || [...out.text.trim()].length <= 1) {
                     const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
-                    if (rich.text) { out = rich; via = via === 'text' ? 'rich' : via; }
-                  } else if (looksFragmented(out.text)) {
-                    const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
-                    if (rich.text && !looksFragmented(rich.text)) { out = rich; via = 'rich_refrag'; }
+                    if (rich.text && !looksFragmented(rich.text) && [...rich.text.trim()].length >= [...(out.text || '').trim()].length) {
+                      out = rich;
+                      via = out.text ? 'rich_refrag' : 'rich';
+                    }
                   }
                 }
                 if (out.usage) {

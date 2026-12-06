@@ -148,8 +148,8 @@ export function renderBoxList(els) {
           <button class="mini-act" data-action="retrans" title="结合上下文重翻此框">重翻</button>
           <button class="mini-act danger" data-action="delete" title="删除此框">删</button>
         </div>
-        <textarea class="src" rows="2" data-field="originalText" placeholder="日文原文（点「重识」或直接输入）">${escapeHtml(b.originalText || '')}</textarea>
-        <textarea class="dst" rows="2" data-field="translatedText" placeholder="中文译文（Ctrl+Enter 标记已校并跳下一框）">${escapeHtml(b.translatedText || '')}</textarea>
+        <textarea class="src" rows="3" data-field="originalText" placeholder="日文原文（点「重识」或直接输入）">${escapeHtml(b.originalText || '')}</textarea>
+        <textarea class="dst" rows="3" data-field="translatedText" placeholder="中文译文（Ctrl+Enter 标记已校并跳下一框）">${escapeHtml(b.translatedText || '')}</textarea>
         ${b.note ? `<div class="box-note">${escapeHtml(b.note)}</div>` : ''}
       </div>`;
     })

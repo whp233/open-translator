@@ -568,10 +568,10 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
       for (const bid of targetIds) {
         const box = page.boxes.find((b) => b.id === bid);
         if (!box) continue;
-        const bx = Math.max(0, Math.floor(box.x * W) - 4);
-        const by = Math.max(0, Math.floor(box.y * H) - 4);
-        const bw = Math.min(W - bx, Math.ceil(box.w * W) + 8);
-        const bh = Math.min(H - by, Math.ceil(box.h * H) + 8);
+        const bx = Math.max(0, Math.floor(box.x * W) - 6);
+        const by = Math.max(0, Math.floor(box.y * H) - 6);
+        const bw = Math.min(W - bx, Math.ceil(box.w * W) + 12);
+        const bh = Math.min(H - by, Math.ceil(box.h * H) + 12);
         autoCtx.drawImage(patchImg, bx, by, bw, bh, bx, by, bw, bh);
         const after = autoCtx.getImageData(bx, by, bw, bh);
         const beforePatch = new ImageData(bw, bh);

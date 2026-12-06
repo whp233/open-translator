@@ -138,13 +138,65 @@ export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
   return { overflow };
 }
 
+const measureCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+const measureCtx = measureCanvas ? measureCanvas.getContext('2d') : null;
+
+function fitsInsideBox(box, fontSize, bw, bh) {
+  const text = String(box.translatedText || '').trim();
+  if (!text) return true;
+  const st = resolveBoxStyle(box);
+  // 漫画椭圆气泡内安全留白（四角贴边留 16% 缓冲，避免文字压到气泡弧线框）
+  const padX = Math.max(12, bw * 0.16);
+  const padY = Math.max(12, bh * 0.16);
+  const usableW = Math.max(fontSize, bw - padX);
+  const usableH = Math.max(fontSize, bh - padY);
+
+  if (box.writingMode === 'vertical') {
+    const lineStep = fontSize * st.lineHeight;
+    const charStep = fontSize * 1.05;
+    const maxTokensPerCol = Math.max(1, Math.floor(usableH / charStep));
+    let totalCols = 0;
+    for (const para of text.split(/\n/)) {
+      const toks = tokenizeVertical(para);
+      totalCols += Math.max(1, Math.ceil(toks.length / maxTokensPerCol));
+    }
+    return totalCols * lineStep <= usableW && maxTokensPerCol >= 1;
+  }
+
+  const lineStep = fontSize * (st.lineHeight + 0.05);
+  if (measureCtx) {
+    measureCtx.font = `${st.weight} ${fontSize}px ${st.fontCss}`;
+  }
+  const lines = [];
+  for (const para of text.split(/\n/)) {
+    let cur = '';
+    for (const ch of Array.from(para)) {
+      const nextW = measureCtx ? measureCtx.measureText(cur + ch).width : (cur.length + 1) * fontSize;
+      if (nextW > usableW && cur) {
+        lines.push(cur);
+        cur = ch;
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur || !para) lines.push(cur);
+  }
+  return lines.length * lineStep <= usableH;
+}
+
 export function autoFitBoxFont(box, imgW, imgH) {
   const txt = (box.translatedText || '').trim();
   if (!txt || !imgW || !imgH) return;
   const bw = box.w * imgW;
   const bh = box.h * imgH;
-  const charCount = Math.max(1, txt.replace(/\s+/g, '').length);
-  const areaPerChar = (bw * bh * 0.66) / charCount;
-  const ideal = Math.round(Math.sqrt(areaPerChar));
-  box.fontSize = Math.max(13, Math.min(52, ideal));
+  const presetCap = (box.preset === 'shout' || box.preset === 'sfx') ? 36 : 26;
+  const maxTry = Math.min(presetCap, Math.max(16, Math.round(Math.min(bw, bh) * 0.4)));
+  let chosen = 12;
+  for (let fs = maxTry; fs >= 12; fs--) {
+    if (fitsInsideBox(box, fs, bw, bh)) {
+      chosen = fs;
+      break;
+    }
+  }
+  box.fontSize = chosen;
 }

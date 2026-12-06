@@ -767,7 +767,7 @@ export function initCanvasEngine(dom, callbacks) {
       d.box.h = Number(Math.max(0.005, Math.abs(pt.ny - d.startY)).toFixed(4));
       const realW = d.box.w * state.rawImg.naturalWidth;
       const realH = d.box.h * state.rawImg.naturalHeight;
-      d.box.writingMode = realH >= realW * 0.85 ? 'vertical' : 'horizontal';
+      d.box.writingMode = realW <= realH * 1.35 ? 'vertical' : 'horizontal';
       requestOverlay();
     }
   });
