@@ -358,12 +358,28 @@
       </div>
       <div id="envKeyHint" class="hint-box"></div>
 
-      <h3>本地视觉节点 (CTD + LaMa)</h3>
-      <label class="field">节点地址（默认 http://127.0.0.1:8765）
-        <input id="workerUrlInput" type="text" value="http://127.0.0.1:8765" />
+      <h3>视觉算力节点 (PC / 手机局域网协同)</h3>
+      <label class="field">主节点地址（切框 CTD / 默认修图）
+        <input id="workerUrlInput" type="text" value="http://127.0.0.1:8765" placeholder="例如 http://192.168.1.105:8765 或 http://127.0.0.1:8765" />
       </label>
-      <div class="dlg-row"><button id="testWorkerBtn">测试连接</button></div>
+      <label class="field">手机配对码（局域网模式终端打印的 6 位 Token，本机/USB 可留空）
+        <input id="workerTokenInput" type="password" placeholder="留空表示不带 Token" autocomplete="off" />
+      </label>
+      <label class="field">修图节点独立地址（可选，用于把 LaMa 留在 PC 或分流到另一节点，留空则同主节点）
+        <input id="inpaintWorkerUrlInput" type="text" placeholder="留空则使用主节点地址" />
+      </label>
+      <div class="dlg-row">
+        <button id="presetLocalWorkerBtn" type="button">填入本机/USB地址</button>
+        <button id="testWorkerBtn" type="button">测试连接并测速</button>
+      </div>
       <div id="workerStatusBox" class="hint-box">尚未检测视觉节点状态</div>
+      <section class="worker-guide" aria-label="手机算力节点连接指南">
+        <h3>手机协同模式（骁龙 7+ Gen 3）</h3>
+        <p><strong>方式一 · 局域网无线协同：</strong>手机 Termux 在仓库根目录运行 <code>bash worker/start-lan.sh</code>（或在 <code>worker/</code> 目录运行 <code>bash start-lan.sh</code>），把终端打印出的局域网地址（如 <code>http://192.168.x.x:8765</code>）与 6 位配对码填入上方即可。</p>
+        <p><strong>方式二 · USB 有线零配置：</strong>手机插线后电脑执行 <code>adb forward tcp:8765 tcp:8765</code>，地址保持 <code>http://127.0.0.1:8765</code>。</p>
+        <p class="worker-note">当前 Worker 使用 ONNX Runtime CPU 后端（尚未启用 Hexagon NPU）。建议通过切框/修图后的耗时对比，决定是否将任务分流到手机。</p>
+        <a href="https://github.com/whp233/open-translator/blob/main/docs/PHONE_COMPUTE_NODE.md" target="_blank" rel="noopener noreferrer">手机算力节点部署与性能测试说明 ↗</a>
+      </section>
 
       <details><summary style="cursor:pointer;font-size:12px;color:var(--muted)">最近一次 OCR 原始输出</summary><pre id="rawOcrOutput" class="raw-pre">（尚未执行 OCR）</pre></details>
 

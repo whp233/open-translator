@@ -1121,30 +1121,88 @@ dialog::backdrop {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ---------- Responsive Breakpoints (360 / 768 / 1024) ---------- */
+/* ---------- Studio Collab Refinement & Responsive Breakpoints ---------- */
+button:focus-visible, select:focus-visible, input:focus-visible,
+textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.topbar { min-width: 0; box-shadow: 0 1px 0 var(--border); }
+.brand-group, .pipeline, .stage, .inspector, .dock { min-width: 0; }
+.pipeline { flex: 0 1 auto; }
+.top-actions { flex: 0 0 auto; }
+.tabs { position: sticky; top: 0; z-index: 5; backdrop-filter: blur(12px); }
+.tab-btn { min-height: 38px; }
+.canvas-viewport { overscroll-behavior: contain; touch-action: none; }
+#overlayCanvas { touch-action: none; }
+.pages-strip { min-width: 0; scrollbar-width: thin; }
+.hint-box { overflow-wrap: anywhere; }
+.worker-guide {
+  display: grid; gap: 7px; padding: 12px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--raised); font-size: 12px; line-height: 1.55;
+}
+.worker-guide h3 { margin: 0; color: var(--text); font-size: 12px; }
+.worker-guide p { margin: 0; color: var(--muted); }
+.worker-guide a { color: var(--accent); text-decoration: none; }
+.worker-guide a:hover { text-decoration: underline; }
+.worker-note { padding: 8px; border-radius: var(--r-sm); background: var(--accent-soft); }
+
+@media (min-width: 1400px) {
+  .workspace { grid-template-columns: 58px minmax(0, 1fr) minmax(360px, 420px); }
+  .topbar, .dock { padding-inline: 16px; }
+}
+
 @media (max-width: 1024px) {
-  .workspace { grid-template-columns: 50px minmax(0, 1fr) 330px; }
+  .workspace { grid-template-columns: 48px minmax(0, 1fr) 310px; }
   .topbar { gap: 8px; }
+  #projectSelect { max-width: 150px; }
   .pipeline small { display: none; }
 }
 
 @media (max-width: 768px) {
+  html, body { min-height: 100%; height: 100dvh; }
   body { grid-template-rows: auto minmax(0, 1fr) auto; }
-  .topbar { flex-wrap: wrap; padding: 6px 10px; height: auto; }
-  .pipeline { order: 3; width: 100%; justify-content: space-between; overflow-x: auto; }
-  .workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) 44vh; }
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 7px 9px; height: auto; }
+  #projectSelect { max-width: min(42vw, 190px); }
+  .top-actions { justify-self: end; }
+  .pipeline { grid-column: 1 / -1; order: initial; width: 100%; justify-content: space-around; overflow-x: auto; }
+  .pipeline button { padding-inline: 6px; }
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(220px, 1fr) minmax(220px, 38dvh); min-height: 0; }
   .rail {
+    grid-row: 1;
     flex-direction: row;
     justify-content: flex-start;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     padding: 4px 8px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
   .rail hr { width: 0; height: 26px; margin: 0 4px; border-top: 0; border-left: 1px solid var(--border); }
   .tool-btn { width: 44px; height: 40px; flex: none; }
-  .inspector { border-left: 0; border-top: 1px solid var(--border); }
+  .stage { grid-row: 2; min-height: 0; }
+  .inspector { grid-row: 3; min-height: 0; border-left: 0; border-top: 1px solid var(--border); }
   .status-line { display: none; }
+  .dock { grid-template-columns: auto minmax(0, 1fr); gap: 5px 8px; padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); }
+  .dock-right { grid-column: 1 / -1; justify-content: flex-end; }
+  .toast-stack { right: 8px; bottom: calc(58px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 420px) {
+  #projectSelect { max-width: 36vw; }
+  .pipeline button { font-size: 11px; }
+  .pipeline i { width: 16px; height: 16px; }
+  .tool-btn { width: 40px; }
+  .workspace { grid-template-rows: auto minmax(190px, 1fr) minmax(210px, 40dvh); }
+  .dock-right { font-size: 11px; }
+}
+
+@media (pointer: coarse) {
+  .tool-btn { min-width: 44px; min-height: 44px; }
+  .tabs .tab-btn { min-height: 42px; }
+  .page-chip { min-height: 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
