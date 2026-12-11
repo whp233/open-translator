@@ -129,6 +129,9 @@ const els = {
   fetchModelsBtn: document.getElementById('fetchModelsBtn'),
   modelSelect: document.getElementById('modelSelect'),
   workerUrlInput: document.getElementById('workerUrlInput'),
+  workerTokenInput: document.getElementById('workerTokenInput'),
+  inpaintWorkerUrlInput: document.getElementById('inpaintWorkerUrlInput'),
+  presetLocalWorkerBtn: document.getElementById('presetLocalWorkerBtn'),
   testWorkerBtn: document.getElementById('testWorkerBtn'),
   workerStatusBox: document.getElementById('workerStatusBox'),
   envKeyHint: document.getElementById('envKeyHint'),
@@ -318,12 +321,18 @@ history.onChange = () => {
 
 async function refreshWorkerHealth(quiet = true) {
   try {
-    const info = await api(`/api/worker/health?url=${encodeURIComponent(state.settings.workerUrl)}`);
+    const headers = state.settings.workerToken ? { 'x-worker-token': state.settings.workerToken } : undefined;
+    const info = await api(`/api/worker/health?url=${encodeURIComponent(state.settings.workerUrl)}`, { headers });
     const ctd = info.models?.ctd ? 'CTD' : 'OpenCV';
     const lama = info.models?.lama ? 'LaMa' : 'Telea';
+    const backend = info.executionProvider || (info.onnxruntime ? 'CPUExecutionProvider' : 'OpenCV fallback');
+    const runtime = info.onnxruntime ? `ORT ${info.onnxruntime}` : '无 ONNX Runtime';
+    const memoryMode = info.lowMemMode ? '低内存模式' : '常规内存';
+    const rtt = Number.isFinite(info.roundTripMs) ? `延迟 ${info.roundTripMs}ms` : '';
+    const authHint = info.authRequired ? (state.settings.workerToken ? '已配对' : '需填写配对码') : '免密';
     els.workerBadge.dataset.online = 'true';
     els.workerBadge.querySelector('.label').textContent = `${ctd}+${lama}`;
-    els.workerStatusBox.textContent = `连接成功 (${info.machine}) | CTD: ${info.models?.ctd ? '已就绪' : '未下载(OpenCV兜底)'} | LaMa: ${info.models?.lama ? info.models.lamaFile : '未下载(Telea兜底)'}`;
+    els.workerStatusBox.textContent = `连接成功 (${info.machine || info.platform || 'unknown'}) | ${runtime} | ${backend} | ${memoryMode} | ${authHint}${rtt ? ' | ' + rtt : ''} | CTD: ${info.models?.ctd ? '已就绪' : 'OpenCV兜底'} | LaMa: ${info.models?.lama ? info.models.lamaFile : 'Telea兜底'}`;
     return info;
   } catch (err) {
     els.workerBadge.dataset.online = 'false';
@@ -436,6 +445,7 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
         projectId: state.project.id,
         pageId: page.id,
         workerUrl: state.settings.workerUrl,
+        workerToken: state.settings.workerToken || '',
         confThreshold: Number(state.settings.detectConf ?? 0.38),
         maskDilate: Number(state.settings.detectDilate ?? 3),
         denoiseScreentone: Boolean(state.settings.detectDenoise),
@@ -451,7 +461,8 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
       renderBoxList(els);
     }
     renderPageList(els);
-    setStatus(`切框完成 (${res.engine}, ${res.elapsedMs}ms)：检测到 ${page.boxes.length} 个气泡`);
+    const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
+    setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡`);
     return true;
   } catch (err) {
     showToast(`切框失败: ${err.message}`, 'error');
@@ -483,6 +494,7 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null } = {}) {
           boxIds: targetBoxIds || undefined,
           baseUrl: state.settings.baseUrl,
           workerUrl: state.settings.workerUrl,
+          workerToken: state.settings.workerToken || '',
         }),
       });
       // 核心修复：务必将服务端识别回填的 boxes 同步回前端内存对象！
@@ -555,7 +567,8 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
       body: JSON.stringify({
         projectId: state.project.id,
         pageId: page.id,
-        workerUrl: state.settings.workerUrl,
+        workerUrl: state.settings.inpaintWorkerUrl || state.settings.workerUrl,
+        workerToken: state.settings.workerToken || '',
         boxes: page.boxes,
         targetIds: targetIds || undefined,
       }),
@@ -598,7 +611,8 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
     }
     renderPageList(els);
     const s = res.stats || {};
-    setStatus(`修图完成 (${s.elapsedMs || 0}ms)：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
+    const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
+    setStatus(`修图完成 (推理 ${s.elapsedMs || 0}ms${rttText})：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
     return true;
   } catch (err) {
     showToast(`修图失败: ${err.message}`, 'error');
@@ -1431,8 +1445,14 @@ function bindEvents() {
   // Save & Dialogs
   els.saveProjectBtn.addEventListener('click', () => saveProjectNow());
   els.workerBadge.addEventListener('click', () => refreshWorkerHealth(false));
+  els.presetLocalWorkerBtn.addEventListener('click', () => {
+    els.workerUrlInput.value = 'http://127.0.0.1:8765';
+    els.workerStatusBox.textContent = '已填入本机/USB 地址，点击「测试连接并测速」验证。';
+  });
   els.testWorkerBtn.addEventListener('click', async () => {
     state.settings.workerUrl = els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765';
+    state.settings.workerToken = els.workerTokenInput.value.trim();
+    state.settings.inpaintWorkerUrl = els.inpaintWorkerUrlInput.value.trim();
     els.workerStatusBox.textContent = '正在检测视觉节点...';
     await refreshWorkerHealth(false);
   });
@@ -1480,6 +1500,8 @@ function bindEvents() {
       baseUrl: els.baseUrlInput.value.trim() || 'https://api.deepseek.com',
       chatModel: els.chatModelInput.value.trim() || 'deepseek-chat',
       workerUrl: els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765',
+      inpaintWorkerUrl: els.inpaintWorkerUrlInput.value.trim(),
+      workerToken: els.workerTokenInput.value.trim(),
     };
     saveSettingsToStorage(state.settings);
     els.settingsDialog.close();
@@ -1626,6 +1648,8 @@ async function init() {
   els.baseUrlInput.value = state.settings.baseUrl;
   els.chatModelInput.value = state.settings.chatModel;
   els.workerUrlInput.value = state.settings.workerUrl;
+  els.inpaintWorkerUrlInput.value = state.settings.inpaintWorkerUrl || '';
+  els.workerTokenInput.value = state.settings.workerToken || '';
 
   const health = await api('/api/health');
   els.envKeyHint.textContent = health.hasEnvKey

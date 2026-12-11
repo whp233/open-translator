@@ -11,6 +11,8 @@ import io
 import json
 import os
 import platform
+import secrets
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -129,6 +131,15 @@ class VisionEngine:
             self.lama_sess = None
         return self.lama_sess
 
+    def _execution_provider(self):
+        for sess in (self.ctd_sess, self.lama_sess):
+            if sess is not None:
+                providers = sess.get_providers()
+                if providers:
+                    return providers[0]
+        # _make_session explicitly configures CPU; no model session may be loaded yet.
+        return "CPUExecutionProvider" if ort is not None else "OpenCV fallback"
+
     def health(self):
         lama_path = self._find_lama_path()
         return {
@@ -137,6 +148,8 @@ class VisionEngine:
             "machine": platform.machine(),
             "lowMemMode": LOW_MEM_MODE,
             "onnxruntime": ort.__version__ if ort else None,
+            "executionProvider": self._execution_provider(),
+            "authRequired": bool(ACTIVE_WORKER_TOKEN),
             "models": {
                 "ctd": CTD_MODEL_PATH.exists() and ort is not None,
                 "lama": lama_path is not None and ort is not None,
@@ -756,6 +769,31 @@ def encode_rgba_png_data_url(rgba: np.ndarray) -> str:
 
 
 ENGINE = VisionEngine()
+ACTIVE_WORKER_TOKEN = ""
+
+
+def _detect_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except Exception:
+        pass
+    return ""
+
+
+def _resolve_worker_token(host: str) -> str:
+    raw = os.environ.get("WORKER_TOKEN", "").strip()
+    if raw.lower() in ("none", "off", "disable", "false", "0"):
+        return ""
+    if raw:
+        return raw
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        return "".join(secrets.choice(alphabet) for _ in range(6))
+    return ""
 
 
 class WorkerHandler(BaseHTTPRequestHandler):
@@ -774,11 +812,24 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
+            if not self._check_auth():
+                return
             return self._send_json(200, ENGINE.health())
         return self._send_json(404, {"error": "Not Found"})
 
+    def _check_auth(self) -> bool:
+        if not ACTIVE_WORKER_TOKEN:
+            return True
+        provided = (self.headers.get("X-Worker-Token") or "").strip()
+        if provided == ACTIVE_WORKER_TOKEN:
+            return True
+        self._send_json(401, {"error": "未授权：请在电脑端设置中填写正确的手机配对码 (X-Worker-Token)"})
+        return False
+
     def do_POST(self):
         try:
+            if not self._check_auth():
+                return
             body = self._read_json()
             if self.path == "/detect":
                 img_rgb = decode_data_url_to_rgb(body["imageBase64"])
@@ -822,11 +873,21 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
 
 def main():
+    global ACTIVE_WORKER_TOKEN
     host = os.environ.get("WORKER_HOST", "127.0.0.1")
     port = int(os.environ.get("WORKER_PORT", "8765"))
+    ACTIVE_WORKER_TOKEN = _resolve_worker_token(host)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer((host, port), WorkerHandler)
     print(f"[Open Translator Worker] 已启动: http://{host}:{port} (low_mem={LOW_MEM_MODE})")
+    if host in ("0.0.0.0", "::"):
+        lan_ip = _detect_lan_ip()
+        if lan_ip:
+            print(f"[Open Translator Worker] 局域网协同地址: http://{lan_ip}:{port}")
+    if ACTIVE_WORKER_TOKEN:
+        print(f"[Open Translator Worker] 局域网配对码 (Token): {ACTIVE_WORKER_TOKEN}")
+    else:
+        print("[Open Translator Worker] 当前未启用配对码校验（仅建议本机或 USB adb forward 模式）")
     print(f"[Open Translator Worker] 模型目录: {MODELS_DIR}")
     server.serve_forever()
 

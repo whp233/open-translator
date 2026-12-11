@@ -7,7 +7,8 @@ import { executeOcr } from './ocr/provider.js';
 import { guessMimeType, runDeepSeekOcr, ocrSingleImage } from './ocr/deepseek-ocr.js';
 import { parseCollageOcrText } from './ocr/collage.js';
 import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from './translate/deepseek-chat.js';
-import { checkWorkerHealth, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
+import { networkInterfaces } from 'node:os';
+import { checkWorkerHealth, cropWithWorker, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
 import { ProjectStore } from './storage/project-store.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -96,13 +97,15 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
       // 2. 手机视觉算力节点代理：健康检查 / CTD 检测 / LaMa 局部修补
       if (method === 'GET' && path === '/api/worker/health') {
         const workerUrl = url.searchParams.get('url') || process.env.WORKER_URL || 'http://127.0.0.1:8765';
-        const info = await checkWorkerHealth(workerUrl);
+        const workerToken = req.headers['x-worker-token'] || url.searchParams.get('token') || process.env.WORKER_TOKEN || '';
+        const info = await checkWorkerHealth(workerUrl, String(workerToken));
         return sendJson(res, 200, info);
       }
 
       if (method === 'POST' && path === '/api/worker/detect') {
         const body = await readJsonBody(req);
         const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
+        const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
         const project = await store.getProject(body.projectId);
         const page = project.pages.find((p) => p.id === body.pageId);
         if (!page) return sendJson(res, 404, { error: '页面不存在' });
@@ -113,6 +116,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
 
         const detected = await detectWithWorker({
           workerUrl,
+          workerToken,
           imageBase64,
           confThreshold: body.confThreshold ?? 0.38,
           maskDilate: body.maskDilate ?? 3,
@@ -138,6 +142,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
       if (method === 'POST' && path === '/api/worker/inpaint') {
         const body = await readJsonBody(req);
         const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
+        const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
         const project = await store.getProject(body.projectId);
         const page = project.pages.find((p) => p.id === body.pageId);
         if (!page) return sendJson(res, 404, { error: '页面不存在' });
@@ -162,6 +167,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
 
         const result = await inpaintWithWorker({
           workerUrl,
+          workerToken,
           imageBase64,
           maskBase64,
           boxes: boxesToInpaint,
@@ -329,6 +335,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
         const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
         const workerUrl = (body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765').replace(/\/$/, '');
+        const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
 
         const project = await store.getProject(body.projectId);
         const page = project.pages.find((p) => p.id === body.pageId);
@@ -345,20 +352,12 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
 
         const imgBuffer = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
         const mime = guessMimeType(page.rawFile || page.originalFilename || 'x.jpg');
-        const cropsRes = await fetch(`${workerUrl}/crops`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageBase64: `data:${mime};base64,${imgBuffer.toString('base64')}`,
-            boxes: targetIndices.map((i) => ({ x: boxes[i].x, y: boxes[i].y, w: boxes[i].w, h: boxes[i].h })),
-          }),
-          signal: AbortSignal.timeout(60000),
+        const { crops } = await cropWithWorker({
+          workerUrl,
+          workerToken,
+          imageBase64: `data:${mime};base64,${imgBuffer.toString('base64')}`,
+          boxes: targetIndices.map((i) => ({ x: boxes[i].x, y: boxes[i].y, w: boxes[i].w, h: boxes[i].h })),
         });
-        if (!cropsRes.ok) {
-          const errText = await cropsRes.text().catch(() => '');
-          return sendJson(res, 502, { error: `视觉节点裁切失败 (HTTP ${cropsRes.status}): ${errText.slice(0, 200)}` });
-        }
-        const { crops } = await cropsRes.json();
 
         // 并发 3 逐泡 OCR：双向容错（rich <-> text 互为兜底，防止单模式碎片化或空返回）
         const results = new Array(boxes.length).fill(null);
@@ -532,5 +531,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const server = createAppServer();
   server.listen(port, host, () => {
     console.log(`Open Translator 已启动: http://${host}:${port}`);
+    if (host === '0.0.0.0' || host === '::') {
+      const nets = networkInterfaces();
+      for (const addrs of Object.values(nets)) {
+        for (const addr of addrs || []) {
+          if (addr.family === 'IPv4' && !addr.internal) {
+            console.log(`Open Translator 局域网访问地址: http://${addr.address}:${port}`);
+          }
+        }
+      }
+    }
   });
 }

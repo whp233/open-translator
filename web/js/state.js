@@ -17,6 +17,8 @@ export function loadSettings() {
     baseUrl: 'https://api.deepseek.com',
     chatModel: 'deepseek-chat',
     workerUrl: 'http://127.0.0.1:8765',
+    inpaintWorkerUrl: '',
+    workerToken: '',
     detectConf: 0.38,
     detectDilate: 3,
     detectDenoise: false,
