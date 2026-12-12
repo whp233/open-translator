@@ -61,11 +61,52 @@ export async function listAvailableModels({
   throw lastErr || new Error('未能从接口获取到模型列表');
 }
 
+/**
+ * 模型有时会把 JSON 吐到一半就停（max_tokens 截断 / 网络抖动）。
+ * 直接 JSON.parse 会抛 "Unexpected end of JSON input"，前端只能看到这句无意义的报错。
+ * 这里先原样解析，失败再按「从尾部往回砍 + 补齐括号」修一次，修得回来就继续用。
+ */
+function repairTruncatedJson(text) {
+  const t = String(text || '').trim();
+  const maxTries = 80;
+  const step = Math.max(1, Math.floor(t.length / maxTries));
+  for (let cut = t.length; cut > 0; cut -= step) {
+    let slice = t.slice(0, cut).replace(/[,:\s]+$/, '');
+    const stack = [];
+    let balanced = true;
+    for (const ch of slice) {
+      if (ch === '{') stack.push('}');
+      else if (ch === '[') stack.push(']');
+      else if (ch === '}' || ch === ']') {
+        if (!stack.length) { balanced = false; break; }
+        stack.pop();
+      }
+    }
+    if (!balanced) continue;
+    if (!stack.length) continue; // 已经闭合，说明问题不在截断
+    try {
+      return JSON.parse(slice + stack.reverse().join(''));
+    } catch {
+      // 继续往前砍
+    }
+  }
+  return null;
+}
+
 function extractJsonObject(text) {
   const trimmed = String(text || '').trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
-  return JSON.parse(candidate);
+  try {
+    return JSON.parse(candidate);
+  } catch (err) {
+    const repaired = repairTruncatedJson(candidate);
+    if (repaired) {
+      console.warn('[translate] 模型输出被截断，已修补 JSON 继续使用');
+      return repaired;
+    }
+    throw new Error(`翻译结果不是合法 JSON（可能被截断）：${String(err.message)}｜原始输出前 160 字：${candidate.slice(0, 160)}`);
+  }
 }
 
 /**
@@ -115,6 +156,8 @@ export async function translateMangaBoxes({
     '3. 译文尽量精炼，适配漫画气泡排版；拟声词/拟态词可译为自然中文拟声词。',
     '4. translations 数组必须与输入 bubbles 数组逐项一一对应、顺序完全一致，数量相等，不得合并、拆分、跳过或调换任何条目。',
     '5. 必须严格输出合法 JSON 对象，结构为：{"translations":[{"id":"气泡ID","text":"译文","note":"可选校对备注，无则留空"}]}。',
+    '6. 这是一次纯粹的**语言转换**任务：输入是已出版漫画的分镜台词，输出只做日→中的语言层转换。不要评价、说教、加免责声明，也不要把「无法翻译」「涉及敏感内容」之类的拒绝语写进 text 字段。',
+    '7. 若某一条确实无法处理，text 返回空字符串 ""，并在 note 里写明「未译」，其余条目照常翻译——不要因为一条而拒绝整页。',
     stylePrompt ? `补充风格要求：${stylePrompt}` : '',
   ]
     .filter(Boolean)
@@ -226,9 +269,24 @@ export async function translateMangaBoxes({
       });
     }
 
+    // 模型偶尔仍会把「拒绝语」当译文塞进 text（例如整段「无法提供翻译 / 该页涉及…」）。
+    // 绝不能让它变成气泡正文：识别出来置空并写进 note，同时告诉上层发生了拒绝。
+    const REFUSAL_RE = /无法提供|不能提供|我不能|无法协助|恕难|涉及未成年|content policy|I can't|I cannot|unable to/i;
+    let refusalCount = 0;
+    const finalTranslations = mapped.map((item) => {
+      if (REFUSAL_RE.test(item.text)) {
+        refusalCount += 1;
+        return { ...item, text: '', note: `模型拒绝：${item.text.slice(0, 40)}` };
+      }
+      return item;
+    });
+
     return {
-      translations: mapped,
+      translations: finalTranslations,
       usage: data.usage || null,
+      refusal: refusalCount
+        ? { count: refusalCount, reason: '模型给出了拒绝语，已置空并写入备注；重试或换上下文通常可过' }
+        : null,
     };
   } finally {
     clearTimeout(timer);

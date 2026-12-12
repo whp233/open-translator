@@ -11,6 +11,7 @@ import { parseCollageOcrText } from './ocr/collage.js';
 import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from './translate/deepseek-chat.js';
 import { networkInterfaces } from 'node:os';
 import { checkWorkerHealth, cropWithWorker, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
+import { createWorkerScheduler } from './worker/scheduler.js';
 import { ProjectStore } from './storage/project-store.js';
 import { createPairingManager, renderQrSvg } from './pairing.js';
 import { createLanGateway } from './lan-gateway.js';
@@ -50,6 +51,20 @@ const STATIC_MIME = {
   '.woff2': 'font/woff2',
 };
 
+// 单张裁切图的两路识别结果怎么选：越完整、越不碎、越少重复行越好。
+// 用于「窄高/宽扁泡」的并行双读择优（延迟按快的一路算，精度取更高的那路）。
+function scoreOcrText(text) {
+  const t = String(text || '').trim();
+  const lines = t.split('\n').map((s) => s.trim()).filter(Boolean);
+  if (!lines.length) return { total: 0, len: 0, frag: 1, repeat: 0, lines: 0 };
+  const shortLines = lines.filter((s) => [...s].length <= 2).length;
+  const frag = shortLines / lines.length;
+  const repeat = 1 - new Set(lines).size / lines.length;
+  const len = [...t].length;
+  const total = len * (1 - frag * 0.8) * (1 - repeat * 0.7);
+  return { total: Number(total.toFixed(2)), len, frag: Number(frag.toFixed(2)), repeat: Number(repeat.toFixed(2)), lines: lines.length };
+}
+
 function looksFragmented(t) {
   const lns = String(t || '').split('\n').map((s) => s.trim()).filter(Boolean);
   if (lns.length < 4) return false;
@@ -79,11 +94,18 @@ async function readJsonBody(req, maxBytes = 60 * 1024 * 1024) {
   return raw ? JSON.parse(raw) : {};
 }
 
-export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pairingManager } = {}) {
+export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pairingManager, schedulerOptions = {} } = {}) {
   const store = new ProjectStore(projectsDir);
 
   // 手机节点配对：注册表持久化到 data/，独立局域网网关按需拉起（0.0.0.0:3211+）
   const pairing = pairingManager || createPairingManager({ dataFile: join(ROOT_DIR, 'data', 'pairing-nodes.json') });
+  // 算力调度：队列 / 故障转移 / 按实测耗时选路 / 指标落盘（node 侧唯一入口）
+  const scheduler = createWorkerScheduler({
+    pairing,
+    projectsDir,
+    statsFile: join(ROOT_DIR, 'data', 'worker-stats.json'),
+    ...schedulerOptions,
+  });
   const MODELS_DIR = join(ROOT_DIR, 'worker', 'models');
   const manifestCache = new Map();
 
@@ -176,8 +198,8 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
 
       if (method === 'POST' && path === '/api/worker/detect') {
         const body = await readJsonBody(req);
-        const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
-        const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
+        const preferUrl = body.workerUrl || '';
+        const preferToken = body.workerToken || req.headers['x-worker-token'] || '';
         const project = await store.getProject(body.projectId);
         const page = project.pages.find((p) => p.id === body.pageId);
         if (!page) return sendJson(res, 404, { error: '页面不存在' });
@@ -186,13 +208,22 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
         const mime = guessMimeType(page.rawFile);
         const imageBase64 = `data:${mime};base64,${imgBuf.toString('base64')}`;
 
-        const detected = await detectWithWorker({
-          workerUrl,
-          workerToken,
-          imageBase64,
-          confThreshold: body.confThreshold ?? 0.38,
-          maskDilate: body.maskDilate ?? 3,
-          denoiseScreentone: body.denoiseScreentone ?? false,
+        // 主节点失败会自动换节点重跑（其他手机节点 → 本机 PC），不再让前端干等报错。
+        const { result: detected, meta } = await scheduler.run({
+          task: 'detect',
+          projectId: body.projectId,
+          pageId: page.id,
+          preferUrl,
+          preferToken,
+          bytes: imgBuf.length,
+          exec: (cand) => detectWithWorker({
+            workerUrl: cand.url,
+            workerToken: cand.token,
+            imageBase64,
+            confThreshold: body.confThreshold ?? 0.38,
+            maskDilate: body.maskDilate ?? 3,
+            denoiseScreentone: body.denoiseScreentone ?? false,
+          }),
         });
 
         let maskFile = page.maskFile;
@@ -208,13 +239,20 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
           }
         });
         const updatedPage = savedProj.pages.find((item) => item.id === body.pageId);
-        return sendJson(res, 200, { ...detected, page: updatedPage });
+        return sendJson(res, 200, {
+          ...detected,
+          page: updatedPage,
+          servedBy: meta.servedBy,
+          failover: meta.attempts,
+          queueMs: meta.queueMs,
+          computeMs: meta.computeMs,
+        });
       }
 
       if (method === 'POST' && path === '/api/worker/inpaint') {
         const body = await readJsonBody(req);
-        const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
-        const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
+        const preferUrl = body.workerUrl || '';
+        const preferToken = body.workerToken || req.headers['x-worker-token'] || '';
         const project = await store.getProject(body.projectId);
         const page = project.pages.find((p) => p.id === body.pageId);
         if (!page) return sendJson(res, 404, { error: '页面不存在' });
@@ -237,23 +275,32 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
         const targetIds = Array.isArray(body.targetIds) && body.targetIds.length ? new Set(body.targetIds.map(String)) : null;
         const boxesToInpaint = targetIds ? allBoxes.filter((b) => targetIds.has(String(b.id))) : allBoxes;
 
-        const result = await inpaintWithWorker({
-          workerUrl,
-          workerToken,
-          imageBase64,
-          maskBase64,
-          boxes: boxesToInpaint,
-          padPx: body.padPx ?? 96,
-          dilatePx: body.dilatePx ?? 2,
+        const { result, meta } = await scheduler.run({
+          task: 'inpaint',
+          projectId: body.projectId,
+          pageId: page.id,
+          preferUrl,
+          preferToken,
+          bytes: imgBuf.length,
+          exec: (cand) => inpaintWithWorker({
+            workerUrl: cand.url,
+            workerToken: cand.token,
+            imageBase64,
+            maskBase64,
+            boxes: boxesToInpaint,
+            padPx: body.padPx ?? 96,
+            dilatePx: body.dilatePx ?? 2,
+          }),
         });
+        const served = { servedBy: meta.servedBy, failover: meta.attempts, queueMs: meta.queueMs, computeMs: meta.computeMs };
 
         // 局部单框修补时把补丁直接返回给前端叠加到现有 autoCanvas，避免覆盖整页已有修补
         if (targetIds) {
-          return sendJson(res, 200, { ...result, partial: true });
+          return sendJson(res, 200, { ...result, ...served, partial: true });
         }
 
         const savedAuto = await store.saveLayerPng(body.projectId, page.id, 'auto', result.inpaintDataUrl);
-        return sendJson(res, 200, { ...result, autoInpaintFile: savedAuto.autoInpaintFile });
+        return sendJson(res, 200, { ...result, ...served, autoInpaintFile: savedAuto.autoInpaintFile });
       }
 
       // 2b. 手机节点扫码配对（仅本机浏览器；手机侧走独立局域网网关 /pair/claim）
@@ -315,6 +362,20 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
           }
         }));
         return sendJson(res, 200, { nodes });
+      }
+
+      // 2c-2. 算力调度视图：候选排序 + 实测耗时（节点面板 / 设置页共用，仅本机）
+      if (method === 'GET' && (path === '/api/worker/plan' || path === '/api/worker/stats')) {
+        if (!isLoopback(req.socket.remoteAddress)) {
+          return sendJson(res, 403, { error: '仅允许本机查看算力调度状态' });
+        }
+        const task = String(url.searchParams.get('task') || 'detect');
+        const prefer = url.searchParams.get('prefer') || '';
+        return sendJson(res, 200, {
+          task,
+          plan: await scheduler.scoreboard(task, { preferUrl: prefer }),
+          stats: scheduler.snapshot(),
+        });
       }
 
       const nodeDelMatch = path.match(/^\/api\/nodes\/([^/]+)$/);
@@ -476,8 +537,12 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
         const body = await readJsonBody(req);
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
         const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
-        const workerUrl = (body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765').replace(/\/$/, '');
-        const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
+        // crops 默认钉死 PC 本机 worker：手机 0.3.0 的 Kotlin /crops 未校准，换节点等于换输入图，
+        // 实测会直接拉低 OCR 精度。只有 OT_CROPS_ROUTE=auto 时才恢复「客户端指定主节点 + 调度选路」。
+        const cropsAuto = String(process.env.OT_CROPS_ROUTE || '').trim().toLowerCase() === 'auto';
+        const localWorkerUrl = scheduler.snapshot().localWorkerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
+        const preferUrl = cropsAuto ? (body.workerUrl || '') : localWorkerUrl;
+        const preferToken = cropsAuto ? (body.workerToken || req.headers['x-worker-token'] || '') : '';
 
         const project = await store.getProject(body.projectId);
         const page = project.pages.find((p) => p.id === body.pageId);
@@ -494,14 +559,25 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
 
         const imgBuffer = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
         const mime = guessMimeType(page.rawFile || page.originalFilename || 'x.jpg');
-        const { crops } = await cropWithWorker({
-          workerUrl,
-          workerToken,
-          imageBase64: `data:${mime};base64,${imgBuffer.toString('base64')}`,
-          boxes: targetIndices.map((i) => ({ x: boxes[i].x, y: boxes[i].y, w: boxes[i].w, h: boxes[i].h })),
+        const cropOutcome = await scheduler.run({
+          task: 'crops',
+          projectId: body.projectId,
+          pageId: page.id,
+          preferUrl,
+          preferToken,
+          bytes: imgBuffer.length,
+          exec: (cand) => cropWithWorker({
+            workerUrl: cand.url,
+            workerToken: cand.token,
+            imageBase64: `data:${mime};base64,${imgBuffer.toString('base64')}`,
+            boxes: targetIndices.map((i) => ({ x: boxes[i].x, y: boxes[i].y, w: boxes[i].w, h: boxes[i].h })),
+          }),
         });
+        const crops = cropOutcome.result.crops || [];
 
-        // 并发 3 逐泡 OCR：双向容错（rich <-> text 互为兜底，防止单模式碎片化或空返回）
+        // 逐泡 OCR：双向容错（rich <-> text 互为兜底，防止单模式碎片化或空返回）。
+        // 并发：DeepSeek 官方是账套级并发限制（deepseek-flash 2500 / deepseek-v4-pro 500），
+        // 原来固定 3 是我们自己设的瓶颈。默认按「一页一轮」发，上限 6，OT_OCR_CONCURRENCY 可覆盖。
         const results = new Array(boxes.length).fill(null);
         let nextPtr = 0;
         const totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -524,15 +600,37 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
                 const narrowPart = crop.width > 0 && crop.height > 0 && ch / cw >= 2.2;
                 let out;
                 if (widePart || narrowPart) {
-                  out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
-                  if (!out.text || looksFragmented(out.text)) {
-                    const fb = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
-                    if (fb.text && (!out.text || !looksFragmented(fb.text))) {
-                      out = fb;
-                      via = 'rich_fallback';
+                  // 窄高/宽扁泡是最容易碎的一类：两路**并发**读（rich + text），按质量分择优。
+                  // 以前是「先 rich，碎了再补 text」串行兜底，等于最坏情况付两倍延迟。
+                  const filename = `bubble_${idx + 1}.png`;
+                  const [richOut, textOut] = await Promise.all([
+                    ocrSingleImage({ buffer: buf, filename, apiKey, baseUrl, purpose: 'rich_layout_recognition' })
+                      .catch((err) => ({ text: '', usage: null, error: String(err.message || err) })),
+                    ocrSingleImage({ buffer: buf, filename, apiKey, baseUrl, purpose: 'text_recognition' })
+                      .catch((err) => ({ text: '', usage: null, error: String(err.message || err) })),
+                  ]);
+                  for (const cand of [richOut, textOut]) {
+                    if (cand && cand.usage) {
+                      totalUsage.prompt_tokens += cand.usage.prompt_tokens || 0;
+                      totalUsage.completion_tokens += cand.usage.completion_tokens || 0;
+                      totalUsage.total_tokens += cand.usage.total_tokens || 0;
                     }
-                  } else {
+                  }
+                  const richScore = scoreOcrText(richOut.text);
+                  const textScore = scoreOcrText(textOut.text);
+                  if (richScore.total >= textScore.total && richScore.total > 0) {
+                    out = richOut;
                     via = 'rich';
+                  } else if (textScore.total > 0) {
+                    out = textOut;
+                    via = 'text';
+                  } else {
+                    // 两路都空：如果其中一路是报错，别静默吞掉——让上层把它标成 error，
+                    // 前端「重识」才有意义；两路都成功但空，就如实标 dual_empty。
+                    const errMsg = [richOut.error, textOut.error].filter(Boolean).join('; ');
+                    if (errMsg) throw new Error(`OCR 两路都失败：${errMsg}`);
+                    out = { text: '', usage: null };
+                    via = 'dual_empty';
                   }
                 } else {
                   out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
@@ -557,7 +655,12 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
             }
           }
         }
-        await Promise.all([poolWorker(), poolWorker(), poolWorker()]);
+        const ocrConcurrency = Math.max(1, Math.min(
+          Number(process.env.OT_OCR_CONCURRENCY) || 4,
+          6,
+          targetIndices.length || 1,
+        ));
+        await Promise.all(Array.from({ length: ocrConcurrency }, () => poolWorker()));
 
         let filled = 0;
         let updatedCount = 0;
@@ -593,6 +696,9 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pair
           results: targetIndices.map((idx) => ({ id: updatedBoxes[idx].id, order: updatedBoxes[idx].order, ...(results[idx] || {}) })),
           page: savedPage,
           usage: totalUsage.total_tokens ? totalUsage : null,
+          servedBy: cropOutcome.meta.servedBy,
+          cropsRoute: cropsAuto ? 'auto' : 'pc',
+          failover: cropOutcome.meta.attempts,
         });
       }
 

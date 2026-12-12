@@ -54,12 +54,13 @@ export async function detectWithWorker({
   confThreshold = 0.38,
   maskDilate = 3,
   denoiseScreentone = false,
+  timeoutMs = 90000,
 }) {
   return callWorker(workerUrl, '/detect', {
     method: 'POST',
     workerToken,
     body: { imageBase64, confThreshold, maskDilate, denoiseScreentone },
-    timeoutMs: 90000,
+    timeoutMs,
   });
 }
 
@@ -71,12 +72,13 @@ export async function inpaintWithWorker({
   boxes = [],
   padPx = 96,
   dilatePx = 2,
+  timeoutMs = 180000,
 }) {
   return callWorker(workerUrl, '/inpaint', {
     method: 'POST',
     workerToken,
     body: { imageBase64, maskBase64, boxes, padPx, dilatePx },
-    timeoutMs: 180000,
+    timeoutMs,
   });
 }
 
@@ -86,11 +88,12 @@ export async function cropWithWorker({
   imageBase64,
   boxes = [],
   padRatio = 0.05,
+  timeoutMs = 60000,
 }) {
   return callWorker(workerUrl, '/crops', {
     method: 'POST',
     workerToken,
     body: { imageBase64, boxes, padRatio },
-    timeoutMs: 60000,
+    timeoutMs,
   });
 }
