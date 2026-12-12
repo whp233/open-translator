@@ -30,6 +30,11 @@ class NodeHttpServer(
 
     private val maxBodyBytes = 64L * 1024 * 1024
 
+    override fun stop() {
+        try { engine.shutdown() } catch (_: Throwable) {}
+        super.stop()
+    }
+
     override fun serve(session: IHTTPSession): Response {
         val uri = session.uri.removeSuffix("/")
         return try {

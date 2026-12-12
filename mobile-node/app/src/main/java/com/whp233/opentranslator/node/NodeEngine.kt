@@ -79,6 +79,12 @@ class NodeEngine(private val filesDir: File) {
         synchronized(lock) { unloadLocked() }
     }
 
+    /** 服务停止时释放会话与空闲线程，避免每次启停累积 native 内存/线程。 */
+    fun shutdown() {
+        idle.shutdownNow()
+        unload()
+    }
+
     private fun unloadLocked() {
         try { ctdSession?.close() } catch (_: Throwable) {}
         try { lamaSession?.close() } catch (_: Throwable) {}
