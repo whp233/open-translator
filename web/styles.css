@@ -119,7 +119,7 @@ html, body {
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.45 var(--font-sans);
+  font: 14px/1.5 var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -273,7 +273,7 @@ svg.ico {
   background: linear-gradient(135deg, var(--accent), #7c5cff);
   color: #fff;
   font-weight: 800;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: -0.02em;
   flex: none;
 }
@@ -302,7 +302,7 @@ svg.ico {
   border-radius: var(--r-pill);
   border-color: transparent;
   background: transparent;
-  font-size: 12px;
+  font-size: 12px; /* 紧凑流程条维持原字号：13px 会横向溢出顶栏 */
   color: var(--muted);
 }
 .pipeline button:hover:not(:disabled) {
@@ -317,11 +317,11 @@ svg.ico {
   border-radius: 50%;
   background: var(--raised);
   color: var(--muted);
-  font: 600 11px/1 var(--font-mono);
+  font: 600 12px/1 var(--font-mono);
   font-style: normal;
 }
 .pipeline small {
-  font-size: 11px;
+  font-size: 11px; /* 流程条 meta 维持原字号，与 12px 按钮配套防溢出 */
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -331,7 +331,7 @@ svg.ico {
   color: #fff;
   font-size: 0;
 }
-.pipeline .done i::after { content: "✓"; font-size: 11px; }
+.pipeline .done i::after { content: "✓"; font-size: 12px; }
 .pipeline .next button {
   background: var(--accent-soft);
   color: var(--text);
@@ -381,7 +381,7 @@ svg.ico {
   height: 26px;
   padding: 0 10px;
   border-radius: var(--r-pill);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   background: var(--bg);
 }
@@ -407,7 +407,7 @@ svg.ico {
   border-radius: var(--r-pill);
   border: 1px solid var(--border);
   background: var(--bg);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .worker-badge .dot {
@@ -433,7 +433,7 @@ svg.ico {
   border-radius: var(--r-sm);
   background: var(--raised);
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
 }
 .pop summary:hover { background: var(--hover); border-color: var(--border-strong); }
 .pop summary::-webkit-details-marker { display: none; }
@@ -456,7 +456,7 @@ svg.ico {
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
 }
 .pop-panel button { justify-content: flex-start; width: 100%; }
@@ -506,12 +506,12 @@ svg.ico {
   background: var(--accent);
   color: var(--on-accent);
 }
-.tool-btn .t-label { font-size: 10px; line-height: 1; }
+.tool-btn .t-label { font-size: 11px; line-height: 1; }
 .tool-btn kbd {
   position: absolute;
   right: 3px;
   top: 2px;
-  font: 9px/1 var(--font-mono);
+  font: 10px/1 var(--font-mono);
   opacity: 0.65;
 }
 .tool-btn.compare-on {
@@ -545,7 +545,7 @@ svg.ico {
   flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .view-bar {
@@ -553,7 +553,7 @@ svg.ico {
   align-items: center;
   flex: none;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .opts label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -562,11 +562,11 @@ svg.ico {
   text-align: right;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .seg { display: inline-flex; }
-.seg button { border-radius: 0; padding: 4px 9px; font-size: 12px; }
+.seg button { border-radius: 0; padding: 4px 9px; font-size: 13px; }
 .seg button:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
 .seg button:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; margin-left: -1px; }
 .seg button.active {
@@ -648,7 +648,7 @@ svg.ico {
   border-radius: var(--r-pill);
   background: rgba(224, 159, 62, 0.92);
   color: #111;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   pointer-events: none;
   box-shadow: var(--shadow-sm);
@@ -667,7 +667,7 @@ svg.ico {
   background: rgba(20, 23, 29, 0.78);
   backdrop-filter: blur(8px);
   border: 1px solid var(--border);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   pointer-events: none;
 }
@@ -697,7 +697,7 @@ svg.ico {
   box-shadow: var(--shadow-md);
 }
 .empty-card h2 { margin: 0; font-size: 17px; font-weight: 600; }
-.empty-card p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.empty-card p { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.6; }
 
 /* Right Inspector Panel */
 .inspector {
@@ -722,7 +722,7 @@ svg.ico {
   border-radius: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 .tab-btn:hover:not(:disabled) { background: transparent; color: var(--text); }
@@ -765,7 +765,7 @@ svg.ico {
 .filter-chip {
   padding: 2px 8px;
   border-radius: var(--r-pill);
-  font-size: 11px;
+  font-size: 12px;
   background: var(--bg);
   color: var(--muted);
 }
@@ -806,7 +806,7 @@ svg.ico {
 .box-num {
   font-family: var(--font-mono);
   font-weight: 700;
-  font-size: 12px;
+  font-size: 13px;
   padding: 1px 6px;
   border-radius: var(--r-sm);
   background: var(--bg);
@@ -819,7 +819,7 @@ svg.ico {
 }
 .box-meta-chip {
   margin-right: auto;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   cursor: pointer;
   padding: 2px 5px;
@@ -829,13 +829,13 @@ svg.ico {
 
 .box-head select {
   padding: 2px 6px;
-  font-size: 11px;
+  font-size: 12px;
   height: 24px;
 }
 .mini-act {
   padding: 2px 6px;
   height: 24px;
-  font-size: 11px;
+  font-size: 12px;
   background: transparent;
   border-color: transparent;
   color: var(--muted);
@@ -851,16 +851,16 @@ svg.ico {
 
 .box-card .src {
   min-height: 36px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   padding: 5px 8px;
 }
 .box-card .dst {
   min-height: 54px;
-  font-size: 13px;
+  font-size: 14px;
 }
 .box-note {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--s-draft);
   padding: 3px 7px;
   border-radius: var(--r-sm);
@@ -882,7 +882,7 @@ svg.ico {
   justify-content: flex-start;
   padding: 8px 10px;
   border-radius: var(--r-md);
-  font-size: 12px;
+  font-size: 13px;
 }
 .preset-card.active {
   background: var(--accent-soft);
@@ -897,7 +897,7 @@ svg.ico {
 .prop-field {
   display: grid;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .prop-field.full { grid-column: 1 / -1; }
@@ -923,7 +923,7 @@ svg.ico {
 .field {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .glossary-add-row {
@@ -944,13 +944,13 @@ svg.ico {
   gap: 8px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: 13px;
 }
 .empty-pane {
   padding: 28px 16px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
 }
 
@@ -984,7 +984,7 @@ svg.ico {
   border-radius: var(--r-md);
   background: var(--raised);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   transition: border-color 0.12s ease, background 0.12s ease;
 }
 .page-chip:hover { background: var(--hover); border-color: var(--border-strong); }
@@ -1007,7 +1007,7 @@ svg.ico {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .dots { display: flex; gap: 2px; }
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
@@ -1015,7 +1015,7 @@ svg.ico {
 .page-del-btn {
   opacity: 0;
   padding: 1px 4px;
-  font-size: 11px;
+  font-size: 12px;
   border-color: transparent;
   background: transparent;
   color: var(--muted);
@@ -1027,7 +1027,7 @@ svg.ico {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .status-line {
@@ -1061,7 +1061,7 @@ dialog::backdrop {
 .dlg h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .dlg h3 {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
   text-transform: uppercase;
@@ -1079,7 +1079,7 @@ dialog::backdrop {
   border-radius: var(--r-sm);
   background: var(--bg);
   border: 1px solid var(--border);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   line-height: 1.5;
 }
@@ -1092,7 +1092,7 @@ dialog::backdrop {
   border-radius: var(--r-sm);
   background: var(--bg);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   white-space: pre-wrap;
   word-break: break-all;
@@ -1102,7 +1102,7 @@ dialog::backdrop {
   grid-template-columns: auto 1fr;
   gap: 8px 16px;
   align-items: center;
-  font-size: 12px;
+  font-size: 13px;
 }
 .shortcut-grid kbd {
   display: inline-block;
@@ -1111,7 +1111,7 @@ dialog::backdrop {
   border: 1px solid var(--border-strong);
   background: var(--bg);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -1132,7 +1132,7 @@ dialog::backdrop {
   background: var(--panel);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-md);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
   pointer-events: auto;
   animation: toast-in 0.16s ease;
@@ -1153,7 +1153,7 @@ textarea:focus-visible, summary:focus-visible {
 }
 .topbar { min-width: 0; box-shadow: 0 1px 0 var(--border); }
 .brand-group, .pipeline, .stage, .inspector, .dock { min-width: 0; }
-.pipeline { flex: 0 1 auto; }
+.pipeline { flex: 0 0 auto; } /* 流程条不被顶栏挤压溢出；紧缩由工程下拉变窄吸收 */
 .top-actions { flex: 0 0 auto; }
 .tabs { position: sticky; top: 0; z-index: 5; backdrop-filter: blur(12px); }
 .tab-btn { min-height: 38px; }
@@ -1164,9 +1164,9 @@ textarea:focus-visible, summary:focus-visible {
 .worker-guide {
   display: grid; gap: 7px; padding: 12px;
   border: 1px solid var(--border); border-radius: var(--r-md);
-  background: var(--raised); font-size: 12px; line-height: 1.55;
+  background: var(--raised); font-size: 13px; line-height: 1.55;
 }
-.worker-guide h3 { margin: 0; color: var(--text); font-size: 12px; }
+.worker-guide h3 { margin: 0; color: var(--text); font-size: 13px; }
 .worker-guide p { margin: 0; color: var(--muted); }
 .worker-guide a { color: var(--accent); text-decoration: none; }
 .worker-guide a:hover { text-decoration: underline; }
@@ -1215,11 +1215,11 @@ textarea:focus-visible, summary:focus-visible {
 
 @media (max-width: 420px) {
   #projectSelect { max-width: 36vw; }
-  .pipeline button { font-size: 11px; }
+  .pipeline button { font-size: 12px; }
   .pipeline i { width: 16px; height: 16px; }
   .tool-btn { width: 40px; }
   .workspace { grid-template-rows: auto minmax(190px, 1fr) minmax(210px, 40dvh); }
-  .dock-right { font-size: 11px; }
+  .dock-right { font-size: 12px; }
 }
 
 @media (pointer: coarse) {
@@ -1243,7 +1243,7 @@ textarea:focus-visible, summary:focus-visible {
   padding: 6px 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .job-spinner {
@@ -1271,7 +1271,7 @@ textarea:focus-visible, summary:focus-visible {
   transition: width 0.18s ease;
 }
 .job-fail-count { color: var(--s-ask); font-weight: 600; }
-.job-bar .ghost { padding: 3px 9px; font-size: 11px; }
+.job-bar .ghost { padding: 3px 9px; font-size: 12px; }
 .job-bar .danger { color: var(--s-ask); }
 
 /* ===== 工程总览 ===== */
@@ -1288,10 +1288,10 @@ textarea:focus-visible, summary:focus-visible {
 }
 .ov-title { display: grid; gap: 4px; min-width: 0; }
 .ov-title strong { font-size: 18px; }
-.ov-title span { font-size: 12px; color: var(--muted); }
+.ov-title span { font-size: 13px; color: var(--muted); }
 .ov-pct { display: grid; justify-items: end; line-height: 1.1; }
 .ov-pct b { font-size: 26px; color: var(--accent); }
-.ov-pct span { font-size: 11px; color: var(--muted); }
+.ov-pct span { font-size: 12px; color: var(--muted); }
 .ov-progress {
   height: 7px;
   border-radius: 999px;
@@ -1318,7 +1318,7 @@ textarea:focus-visible, summary:focus-visible {
   border-radius: var(--r-md);
   background: var(--raised);
 }
-.ov-stage span { font-size: 11px; color: var(--muted); }
+.ov-stage span { font-size: 12px; color: var(--muted); }
 .ov-stage b { font-size: 14px; }
 .ov-stage i {
   display: block;
@@ -1332,7 +1332,7 @@ textarea:focus-visible, summary:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .ov-pages {
@@ -1361,7 +1361,7 @@ textarea:focus-visible, summary:focus-visible {
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-family: var(--font-mono);
 }
 .ov-page .dots {
@@ -1391,11 +1391,11 @@ textarea:focus-visible, summary:focus-visible {
   padding: 6px 8px;
   border-radius: var(--r-sm);
   background: var(--raised);
-  font-size: 12px;
+  font-size: 13px;
 }
 .ov-recent li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-recent time { color: var(--muted); font-size: 11px; }
-.ov-recent em { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 999px; }
+.ov-recent time { color: var(--muted); font-size: 12px; }
+.ov-recent em { font-style: normal; font-size: 12px; padding: 1px 6px; border-radius: 999px; }
 .ov-recent em[data-tone="ok"] { color: var(--s-proof); background: color-mix(in srgb, var(--s-proof) 15%, transparent); }
 .ov-recent em[data-tone="bad"] { color: var(--s-ask); background: color-mix(in srgb, var(--s-ask) 15%, transparent); }
 
@@ -1424,10 +1424,10 @@ textarea:focus-visible, summary:focus-visible {
   background: none;
   color: var(--accent);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
 }
 .failure-page:hover { text-decoration: underline; }
-.failure-list li span { font-size: 12px; color: var(--muted); }
+.failure-list li span { font-size: 13px; color: var(--muted); }
 
 .empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 
