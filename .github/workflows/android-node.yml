@@ -1,0 +1,53 @@
+name: android-node
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [review/luna-ui-fixes, feat/android-node]
+    paths:
+      - "mobile-node/**"
+      - ".github/workflows/android-node.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Restore fixed release keystore (Secrets; 缺省时跳过，debug 包走默认签名)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            mkdir -p "$RUNNER_TEMP/ks"
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ks/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/ks/release.jks" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_STORE_PASSWORD=$KEY_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "keystore=present"
+          else
+            echo "keystore=absent (Secrets 未配置，本地先验证可编译)"
+          fi
+
+      - name: Build debug APK
+        working-directory: mobile-node
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ot-node-debug-apk
+          path: mobile-node/app/build/outputs/apk/debug/*.apk
