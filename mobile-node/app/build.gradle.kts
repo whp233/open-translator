@@ -58,7 +58,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true } // NodeHttpServer 引用 BuildConfig.VERSION_NAME，AGP 8 默认不再生成
 }
 
 dependencies {
