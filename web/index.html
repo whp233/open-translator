@@ -387,7 +387,7 @@
       </div>
       <div id="workerStatusBox" class="hint-box">尚未检测视觉节点状态</div>
       <section class="worker-guide" aria-label="手机算力节点连接指南">
-        <h3>手机协同模式（骁龙 7+ Gen 3）</h3>
+        <h3>手机协同模式（骁龙 7s Gen 3）</h3>
         <p><strong>方式一 · 局域网无线协同：</strong>手机 Termux 在仓库根目录运行 <code>bash worker/start-lan.sh</code>（或在 <code>worker/</code> 目录运行 <code>bash start-lan.sh</code>），把终端打印出的局域网地址（如 <code>http://192.168.x.x:8765</code>）与 6 位配对码填入上方即可。</p>
         <p><strong>方式二 · USB 有线零配置：</strong>手机插线后电脑执行 <code>adb forward tcp:8765 tcp:8765</code>，地址保持 <code>http://127.0.0.1:8765</code>。</p>
         <p class="worker-note">当前 Worker 使用 ONNX Runtime CPU 后端（尚未启用 Hexagon NPU）。建议通过切框/修图后的耗时对比，决定是否将任务分流到手机。</p>

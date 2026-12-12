@@ -37,7 +37,7 @@ PC Node 服务（:3210，工程存储 + DeepSeek OCR/翻译 + 代理）
 | 性能与传输 | 4/10 | 每次切框/裁泡都传整页 base64（体积膨胀 33%）；无压缩/分块；无基准持久化；无温度/降频监控 |
 | 可观测性 | 5/10 | health + 单次耗时 Toast；无历史指标、无节点心跳、无任务日志 |
 | 资源适配（4GB PC） | 8/10 | 手机承担 ONNX，PC 只做 IO/Canvas；低内存与空闲卸载到位 |
-| NPU 利用 | 2/10 | 明确使用 CPUExecutionProvider，骁龙 7+ Gen 3 的 Hexagon 未启用（文档已如实说明） |
+| NPU 利用 | 2/10 | 明确使用 CPUExecutionProvider，骁龙 7s Gen 3 的 Hexagon 未启用（文档已如实说明） |
 
 **综合：约 5.3/10**——能干活，但离「分布式」还差一层调度与治理。
 
