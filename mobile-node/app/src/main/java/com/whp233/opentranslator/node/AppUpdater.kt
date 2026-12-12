@@ -76,12 +76,18 @@ object AppUpdater {
         }
     }
 
-    /** 仅供 M4 接线参考：普通 GET 下载到本地文件（模型下载复用同一网关函数，见 ModelUpdater）。 */
-    fun downloadTo(url: String, dest: File, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
+    /** 普通 GET 下载到本地文件（模型下载复用同一网关函数，见 ModelUpdater；headers 用于 X-LAN-Token）。 */
+    fun downloadTo(
+        url: String,
+        dest: File,
+        headers: Map<String, String> = emptyMap(),
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ) {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 120_000
             instanceFollowRedirects = true
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
         try {
             check(conn.responseCode in 200..299) { "http ${conn.responseCode} for $url" }

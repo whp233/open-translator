@@ -19,8 +19,8 @@ android {
         applicationId = "com.whp233.opentranslator.node"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -74,4 +74,6 @@ dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     // ONNX Runtime Android（M2/M3 接入 detect/inpaint；与 PC worker 的 Python onnxruntime 1.32.0 同版本对齐）
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    // 扫码配对（zxing 内嵌扫描 Activity，不依赖 Google Play Services）
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

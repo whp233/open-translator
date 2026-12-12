@@ -25,6 +25,7 @@ class NodeHttpServer(
     localhostOnly: Boolean = true,
     private val expectedToken: String? = null,
     private val filesDir: File,
+    private val deviceId: String = "",
     private val engine: NodeEngine = NodeEngine(filesDir)
 ) : NanoHTTPD(if (localhostOnly) "127.0.0.1" else "0.0.0.0", port) {
 
@@ -81,6 +82,9 @@ class NodeHttpServer(
             .put("authRequired", authRequired)
             .put("authOk", authOk)
             .put("node", "android-native")
+            .put("deviceId", deviceId)
+            // 能力清单：电脑端据此决定能否把对应任务派给本节点（M0 仅健康检查）
+            .put("caps", org.json.JSONArray().put("health"))
             .put("version", BuildConfig.VERSION_NAME)
             .put("models", engine.modelStatus())
         return json(200, body)

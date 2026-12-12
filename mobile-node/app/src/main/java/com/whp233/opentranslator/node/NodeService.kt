@@ -22,23 +22,27 @@ class NodeService : Service() {
         super.onCreate()
         createChannel()
         startNodeForeground()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 每次启动指令都按最新配置重建 HTTP 服务（改配对码/监听模式/扫码配对后无需手动重启）
+        server?.stop()
+        server = null
         val token = NodePrefs.getToken(this)
         val localhostOnly = NodePrefs.isLocalhostOnly(this)
         server = NodeHttpServer(
             port = 8765,
             localhostOnly = localhostOnly,
             expectedToken = if (localhostOnly) null else token,
-            filesDir = filesDir
+            filesDir = filesDir,
+            deviceId = NodePrefs.getDeviceId(this)
         )
         try {
             server?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            Log.i(TAG, "node http server started on 8765, localhostOnly=$localhostOnly tokenSet=${!token.isNullOrEmpty()}")
         } catch (e: Exception) {
             Log.e(TAG, "http server start failed", e)
         }
-        Log.i(TAG, "node http server started on 8765, localhostOnly=$localhostOnly tokenSet=${!token.isNullOrEmpty()}")
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return START_STICKY
     }
 
@@ -72,9 +76,15 @@ class NodeService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        val paired = NodePrefs.getPaired(this)
+        val text = if (paired != null) {
+            "已连接「${paired.name}」· 8765 端口待命"
+        } else {
+            "未配对：打开 App 扫码连接电脑 · 8765"
+        }
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("OT 计算节点运行中")
-            .setContentText("等待 PC 工作台连接（8765）")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setOngoing(true)
             .build()

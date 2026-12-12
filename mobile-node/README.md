@@ -12,11 +12,25 @@
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
-| M0 | 工程骨架：前台服务 + HTTP 服务 + `/health` + CI 出 APK | 本次 |
-| M1 | `/crops`（Bitmap 裁切）+ 配对码 UI | 待做 |
-| M2 | `/detect` CTD ONNX（模型云端下载后加载） | 待做 |
-| M3 | `/inpaint` LaMa ONNX | 待做 |
-| M4 | 应用自更新（version.json + PackageInstaller）与模型清单更新 | 待做 |
+| M0 | 工程骨架：前台服务 + HTTP 服务 + `/health` + CI 出 APK | ✅ 64ac5c5 |
+| M1 | **扫码配对部署**：电脑端二维码 → App 扫码 claim 注册 → PC 设置面板节点在线可见；模型经局域网从电脑预下载（CTD 90MB + LaMa 198MB，SHA256 校验、断点安全 `.part` 原子改名） | ✅ 本轮 |
+| M2 | `/crops`（Bitmap 裁切/拆泡，与 PC worker 同协议） | 待做 |
+| M3 | `/detect` CTD ONNX（模型素材已由 M1 预置进 filesDir/models） | 待做 |
+| M4 | `/inpaint` LaMa ONNX | 待做 |
+| M5 | 应用自更新（version.json + PackageInstaller） | 桩已就位 |
+
+## 一键协同部署流程（M1）
+
+1. 电脑端工作台 → 设置 → 「手机节点 · 扫码一键协同」→ **生成配对二维码**（10 分钟有效）。
+2. 手机安装 APK（GitHub Actions 的 `ot-node-debug-apk`），打开 App → **扫码连接电脑** → 对准二维码。
+3. App 自动：生成 6 位配对码 → 切到局域网监听 `0.0.0.0:8765` → 向电脑局域网配对网关 `claim` 注册 → 启动前台服务。全程 3 次点击。
+4. 电脑端设置面板出现节点卡片（在线 / 延迟 / 模型就绪状态）；点「设为主节点」在 M3 后开放。
+5. 可选：App 里「下载 / 补齐模型」，从电脑 `:3211` 局域网网关直传（不耗外网），M2+ 推理即用。
+
+配对协议（PC 端 `src/pairing.js` + `src/lan-gateway.js`）：二维码 payload 为
+`{"v":1,"t":"ot-pair","ips":[...],"port":3211,"secret":"…","name":"电脑名"}`；
+claim 成功下发 `lanToken`（仅存两端，用于模型清单/下载鉴权）；注册表按 deviceId upsert，持久化 `data/pairing-nodes.json`。
+局域网网关只暴露 `/pair/claim` 与 `/models/*`，工程/设置数据面完全不经过它。
 
 ## 更新策略（已定：A+C）
 

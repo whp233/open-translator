@@ -2,6 +2,10 @@
 
 > 状态：局域网 + USB 协同架构与实测指南。当前 Worker 使用 ONNX Runtime `CPUExecutionProvider`，尚未启用 Hexagon NPU。
 
+## 原生 App 一键协同（M1，推荐路线）
+
+`mobile-node/` 的原生 APK 取代 Termux 手工部署：电脑端设置里点「生成配对二维码」→ 手机 App「扫码连接电脑」→ 节点即注册上线，电脑端面板实时显示在线状态/延迟/模型就绪度；模型可经局域网从电脑直传（见 `mobile-node/README.md`）。下方 Termux 流程保留作对照与回退。
+
 ## 推荐协同拓扑
 
 ```text
