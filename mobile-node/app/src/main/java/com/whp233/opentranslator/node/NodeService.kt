@@ -12,7 +12,7 @@ import fi.iki.elonen.NanoHTTPD
 
 /**
  * 常驻计算节点服务：托管 HTTP 服务（[NodeHttpServer]），前台通知保活。
- * M0 只开放 /health；detect/inpaint/crops 在 M1-M3 补齐。
+ * M2/M3：/detect /inpaint /crops 已接入 ONNX Runtime。
  */
 class NodeService : Service() {
 
@@ -38,7 +38,7 @@ class NodeService : Service() {
             deviceId = NodePrefs.getDeviceId(this)
         )
         try {
-            server?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            server?.start(60_000, false)
             Log.i(TAG, "node http server started on 8765, localhostOnly=$localhostOnly tokenSet=${!token.isNullOrEmpty()}")
         } catch (e: Exception) {
             Log.e(TAG, "http server start failed", e)

@@ -1732,7 +1732,7 @@ function bindEvents() {
           <span class="node-state">${escapeHtml(stateText)}</span>
         </div>
         <div class="node-line2">
-          <span>${models ? models + ' · ' : ''}能力: ${escapeHtml(caps)}${models && n.models && n.models.ctd && !canDetect ? ' · 模型已就绪，切框推理在 App M2 开放' : ''}</span>
+          <span>${models ? models + ' · ' : ''}能力: ${escapeHtml(caps)}${models && n.models && n.models.ctd && !canDetect ? ' · 模型已就绪，等待 App 启动推理服务' : ''}</span>
           <span class="node-actions">
             <button type="button" class="use-node-btn" ${canDetect ? '' : 'disabled'} title="${canDetect ? '把该节点填入主节点地址（还需点「保存设置」生效）' : 'App 升级到 M2（CTD 切框推理）后开放一键切换'}">设为主节点</button>
             <button type="button" class="remove-node-btn ghost">移除</button>
@@ -1750,6 +1750,9 @@ function bindEvents() {
     if (e.target.classList.contains('use-node-btn') && !e.target.disabled) {
       els.workerUrlInput.value = node.workerUrl;
       els.workerTokenInput.value = node.token || '';
+      // 修图默认跟随主节点；若用户之前单独填过 PC 修图节点，这里一并切到手机，
+      // 避免「设为主节点」后切框走手机、修图仍留在 PC 的假分流。
+      if ((node.caps || []).includes('inpaint')) els.inpaintWorkerUrlInput.value = node.workerUrl;
       await refreshWorkerHealth(false, { workerUrl: node.workerUrl, workerToken: node.token || '' });
       showToast('已填入手机节点地址与配对码；点「保存设置」后生效。', 'success');
     }

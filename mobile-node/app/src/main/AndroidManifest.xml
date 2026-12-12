@@ -11,6 +11,7 @@
 
     <application
         android:allowBackup="false"
+        android:largeHeap="true"
         android:label="OT 计算节点"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true">

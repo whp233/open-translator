@@ -130,7 +130,12 @@ private fun NodeScreen(onStart: () -> Unit, onStop: () -> Unit, onOpenInstallPer
                 .put("token", token)
                 .put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
                 .put("version", BuildConfig.VERSION_NAME)
-                .put("caps", JSONArray().put("health"))
+                .put("caps", run {
+                    val arr = JSONArray().put("health").put("crops")
+                    if (modelState.ctd) arr.put("detect")
+                    if (modelState.lama) arr.put("inpaint")
+                    arr
+                })
             val claim = withContext(Dispatchers.IO) { PairClient.claim(payload, nodeInfo) }
             busy = null
             if (claim == null) {
@@ -167,7 +172,7 @@ private fun NodeScreen(onStart: () -> Unit, onStop: () -> Unit, onOpenInstallPer
                 }
                 dlName = null
                 modelState = scanModels(ctx)
-                status = if (downloaded > 0) "模型下载完成，M2 切框推理已备好素材" else "模型已是最新，无需下载"
+                status = if (downloaded > 0) "模型下载完成，切框/修图推理已就绪" else "模型已是最新，无需下载"
             } catch (e: Exception) {
                 dlName = null
                 modelState = scanModels(ctx)
