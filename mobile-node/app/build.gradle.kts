@@ -72,6 +72,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     // 与 Termux 版 Python worker 同协议的极简 HTTP 服务（历史稳定，避开反射重型框架）
     implementation("org.nanohttpd:nanohttpd:2.3.1")
-    // ONNX Runtime Android（M2/M3 接入 detect/inpaint；M0 先锁定版本）
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.1")
+    // ONNX Runtime Android（M2/M3 接入 detect/inpaint；与 PC worker 的 Python onnxruntime 1.32.0 同版本对齐）
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 }
