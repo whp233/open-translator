@@ -166,11 +166,20 @@ object ImageOps {
         return erode(dilate(mask, w, h, radius), w, h, radius)
     }
 
-    /** 8 连通域标记；返回 labels（0 为背景）与每个连通域的统计。 */
-    fun components(bin: ByteArray, w: Int, h: Int): Pair<IntArray, List<CompStat>> {
+    /** 连通域标记；返回 labels（0 为背景）与每个连通域的统计。connectivity=4 只走上下左右，>=8 走八邻域。 */
+    fun components(bin: ByteArray, w: Int, h: Int, connectivity: Int = 8): Pair<IntArray, List<CompStat>> {
         val labels = IntArray(w * h)
         val stats = ArrayList<CompStat>()
         val queue = IntArray(w * h)
+        val dxs: IntArray
+        val dys: IntArray
+        if (connectivity >= 8) {
+            dxs = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
+            dys = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+        } else {
+            dxs = intArrayOf(0, -1, 1, 0)
+            dys = intArrayOf(-1, 0, 0, 1)
+        }
         var next = 1
         for (i in 0 until w * h) {
             if (bin[i].toInt() == 0 || labels[i] != 0) continue
@@ -183,9 +192,8 @@ object ImageOps {
                 area++
                 if (cx < minX) minX = cx; if (cy < minY) minY = cy
                 if (cx > maxX) maxX = cx; if (cy > maxY) maxY = cy
-                for (dy in -1..1) for (dx in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    val nx = cx + dx; val ny = cy + dy
+                for (k in dxs.indices) {
+                    val nx = cx + dxs[k]; val ny = cy + dys[k]
                     if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
                     val ni = ny * w + nx
                     if (bin[ni].toInt() != 0 && labels[ni] == 0) { labels[ni] = next; queue[tail++] = ni }
@@ -195,6 +203,39 @@ object ImageOps {
             next++
         }
         return labels to stats
+    }
+
+    /**
+     * 填洞：从窗口四边的背景像素做 4 连通泛洪，泛洪不到的背景就是被围住的「洞」，一起补成 255。
+     * 对应 worker 里 `cv2.floodFill(filled, (0,0), 1)` 之后取 `filled == 0` 的写法；差别是这里从
+     * 整圈边界起泛洪，角点被占（气泡贴窗口角）时也能正常收敛。
+     */
+    fun fillEnclosedHoles(bin: ByteArray, w: Int, h: Int): ByteArray {
+        val out = ByteArray(w * h) { 255.toByte() }
+        if (w <= 0 || h <= 0) return out
+        val seen = ByteArray(w * h)
+        val queue = IntArray(w * h)
+        val edgeY = intArrayOf(0, h - 1)
+        val edgeX = intArrayOf(0, w - 1)
+        var head = 0; var tail = 0
+        for (x in 0 until w) for (y in edgeY) {
+            val i = y * w + x
+            if (bin[i].toInt() == 0 && seen[i].toInt() == 0) { seen[i] = 255.toByte(); queue[tail++] = i }
+        }
+        for (y in 0 until h) for (x in edgeX) {
+            val i = y * w + x
+            if (bin[i].toInt() == 0 && seen[i].toInt() == 0) { seen[i] = 255.toByte(); queue[tail++] = i }
+        }
+        while (head < tail) {
+            val cur = queue[head++]
+            val cx = cur % w; val cy = cur / w
+            if (cx > 0) { val n = cur - 1; if (bin[n].toInt() == 0 && seen[n].toInt() == 0) { seen[n] = 255.toByte(); queue[tail++] = n } }
+            if (cx + 1 < w) { val n = cur + 1; if (bin[n].toInt() == 0 && seen[n].toInt() == 0) { seen[n] = 255.toByte(); queue[tail++] = n } }
+            if (cy > 0) { val n = cur - w; if (bin[n].toInt() == 0 && seen[n].toInt() == 0) { seen[n] = 255.toByte(); queue[tail++] = n } }
+            if (cy + 1 < h) { val n = cur + w; if (bin[n].toInt() == 0 && seen[n].toInt() == 0) { seen[n] = 255.toByte(); queue[tail++] = n } }
+        }
+        for (i in out.indices) if (seen[i].toInt() != 0) out[i] = 0
+        return out
     }
 
     fun luma(c: Int): Double = ((c shr 16) and 255) * 0.299 + ((c shr 8) and 255) * 0.587 + (c and 255) * 0.114

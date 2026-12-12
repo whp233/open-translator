@@ -393,7 +393,7 @@ class NodeEngine(private val filesDir: File) {
                     .put("elapsedMs", System.currentTimeMillis() - t0))
         }
 
-    /** 与 worker._text_mask_for_box 对齐：CTD 笔画 + 白色描边光环 + 漏检小字补种。 */
+    /** 与 worker._text_mask_for_box 对齐：CTD 笔画 + 白色描边光环 + 漏检小字补种 + 气泡内部锁定。 */
     private fun textMaskForBox(img: RgbImage, ctdMask: ByteArray, b: BoxIn): MaskBox? {
         val w = img.w; val h = img.h
         val bx1 = (b.x * w).roundToInt().coerceIn(0, w - 1)
@@ -419,15 +419,16 @@ class NodeEngine(private val filesDir: File) {
         else ImageOps.medianColor(img, null, ex1, ey1, ex2, ey2)
         val bgL = ImageOps.luma(bg)
 
-        val gray = ByteArray(ew * eh)
+        // 灰度必须存成 Int：ByteArray 里 >127 的值会变成负数，后面的阈值比较会整片反过来。
+        val gray = IntArray(ew * eh)
         for (y in 0 until eh) for (x in 0 until ew) {
-            gray[y * ew + x] = ImageOps.luma(img.px[(ey1 + y) * w + (ex1 + x)]).roundToInt().coerceIn(0, 255).toByte()
+            gray[y * ew + x] = ImageOps.luma(img.px[(ey1 + y) * w + (ex1 + x)]).roundToInt().coerceIn(0, 255)
         }
 
         val seed = ctd.copyOf()
         val near = ImageOps.dilate(ctd, ew, eh, 12)
         val dark = ByteArray(ew * eh)
-        for (i in dark.indices) if (gray[i].toInt() < bgL - 28.0) dark[i] = 255.toByte()
+        for (i in dark.indices) if (gray[i] < bgL - 28.0) dark[i] = 255.toByte()
         val (dl, ds) = ImageOps.components(dark, ew, eh)
         val overlapLabel = BooleanArray(ds.size + 1)
         for (i in dl.indices) {
@@ -447,7 +448,7 @@ class NodeEngine(private val filesDir: File) {
         val ringDark = ImageOps.dilate(seed, ew, eh, 2)
         var m = ByteArray(ew * eh)
         for (i in m.indices) {
-            val g = gray[i].toInt()
+            val g = gray[i]
             val hit = (ringDark[i].toInt() != 0 && g < bgL - 22.0) ||
                     (ringBright[i].toInt() != 0 && g > bgL + 14.0 && g > 185)
             if (seed[i].toInt() != 0 || hit) m[i] = 255.toByte()
@@ -466,7 +467,67 @@ class NodeEngine(private val filesDir: File) {
             val bd = ImageOps.dilate(border, ew, eh, 1)
             for (i in m.indices) if (bd[i].toInt() != 0) m[i] = 0
         }
+        // 气泡内部锁定：只允许在气泡内部擦字，避免把黑框线当成「描边」一起涂掉。
+        val interior = bubbleInteriorMask(gray, ew, eh, bgL, bx1, by1, bx2, by2, ex1, ey1)
+        if (interior != null) {
+            var kept = 0
+            for (i in m.indices) if (m[i].toInt() != 0 && interior[i].toInt() != 0) kept++
+            // 内部判定失手（内部区一个笔画都没盖住）时不能把整块掩码清空：宁可退回未锁定版本，
+            // 也好过原文原样留在图上。worker 版这里会直接给空掩码，手机上更吃亏，故加这层兜底。
+            if (kept != 0) {
+                for (i in m.indices) if (interior[i].toInt() == 0) m[i] = 0
+            }
+        }
         return MaskBox(ex1, ey1, ex2, ey2, m)
+    }
+
+    /**
+     * 气泡内部锁定（对应 worker._text_mask_for_box 的同名段落）。
+     * 外扩窗口会把气泡黑框一起圈进来，而框线离字常常不到 24px，于是整圈边线被当成「文字描边」
+     * 擦掉 —— 修完气泡只剩一团白。做法：从框中心在「比底色亮」的 4 连通区里长出气泡内部，
+     * 把里面的暗色笔画当洞填上，再内缩 2~3px，只允许在这块内部擦字；框线、气泡外的人物和网点
+     * 都不在内部，自然不会被动到。找不到内部时回退到「包住框中心的暗色闭合轮廓」。
+     * 返回窗口坐标（ew×eh）下的限制区；返回 null 表示不限制（保留原掩码）。
+     */
+    private fun bubbleInteriorMask(
+        gray: IntArray, ew: Int, eh: Int, bgL: Double,
+        bx1: Int, by1: Int, bx2: Int, by2: Int, ex1: Int, ey1: Int
+    ): ByteArray? {
+        val cxp = ((bx1 + bx2) / 2.0).roundToInt().minus(ex1).coerceIn(0, ew - 1)
+        val cyp = ((by1 + by2) / 2.0).roundToInt().minus(ey1).coerceIn(0, eh - 1)
+        val boxArea = max(1, (bx2 - bx1) * (by2 - by1)).toDouble()
+        val minSide = min(bx2 - bx1, by2 - by1)
+
+        // ① 亮连通区：从框中心往外长，气泡内部是「比底色亮」的一大片；填洞后连里面的笔画一起包住。
+        val bright = ByteArray(ew * eh)
+        for (i in bright.indices) if (gray[i] > bgL - 12.0) bright[i] = 255.toByte()
+        val (brightLabels, _) = ImageOps.components(bright, ew, eh, 4)
+        val centerLabel = brightLabels[cyp * ew + cxp]
+        if (centerLabel != 0) {
+            val comp = ByteArray(ew * eh)
+            var compArea = 0
+            for (i in comp.indices) if (brightLabels[i] == centerLabel) { comp[i] = 255.toByte(); compArea++ }
+            if (compArea.toDouble() >= boxArea * 0.45 && compArea.toDouble() <= boxArea * 6.0) {
+                val inset = max(2, (minSide * 0.010).roundToInt())
+                val locked = ImageOps.erode(ImageOps.fillEnclosedHoles(comp, ew, eh), ew, eh, inset)
+                if (locked.any { it.toInt() != 0 }) return locked
+            }
+        }
+
+        // ② 回退：暗色闭合轮廓。整窗填洞后，包住框中心的那块就是气泡外框以内。
+        val darkFull = ByteArray(ew * eh)
+        for (i in darkFull.indices) if (gray[i] < bgL - 40.0) darkFull[i] = 255.toByte()
+        val solid = ImageOps.fillEnclosedHoles(ImageOps.close(darkFull, ew, eh, 1), ew, eh)
+        val (solidLabels, solidStats) = ImageOps.components(solid, ew, eh)
+        val centerSolid = solidLabels[cyp * ew + cxp]
+        if (centerSolid == 0) return null
+        val ring = solidStats.firstOrNull { it.label == centerSolid } ?: return null
+        if (ring.area.toDouble() < boxArea * 1.05 || ring.area.toDouble() > boxArea * 6.0) return null
+        val interior = ByteArray(ew * eh)
+        for (i in interior.indices) if (solidLabels[i] == centerSolid) interior[i] = 255.toByte()
+        val inset = max(2, (minSide * 0.012).roundToInt())
+        val locked = ImageOps.erode(interior, ew, eh, inset)
+        return if (locked.any { it.toInt() != 0 }) locked else null
     }
 
     private data class MaskBox(val ex1: Int, val ey1: Int, val ex2: Int, val ey2: Int, val mask: ByteArray)

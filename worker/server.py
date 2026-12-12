@@ -9,6 +9,7 @@ import base64
 import gc
 import io
 import json
+import math
 import os
 import platform
 import secrets
@@ -48,6 +49,7 @@ class VisionEngine:
         self.lama_path = self._find_lama_path()
         self._lock = threading.Lock()
         self._idle_timer = None
+        self._last_tile_note = ""
         if not LOW_MEM_MODE:
             self._ensure_ctd()
             self._ensure_lama()
@@ -159,7 +161,7 @@ class VisionEngine:
         }
 
     # -------------------- 1. 文字检测与像素级掩码 --------------------
-    def detect(self, img_rgb: np.ndarray, conf_thresh=0.38, mask_dilate=3, denoise_screentone=False):
+    def detect(self, img_rgb: np.ndarray, conf_thresh=0.38, mask_dilate=3, denoise_screentone=False, tile_mode=None):
         t0 = time.time()
         h, w = img_rgb.shape[:2]
         work_rgb = cv2.medianBlur(img_rgb, 3) if denoise_screentone else img_rgb
@@ -167,7 +169,7 @@ class VisionEngine:
         with self._lock:
             sess = self._ensure_ctd()
             if sess is not None:
-                boxes, mask = self._detect_ctd_onnx(sess, work_rgb, conf_thresh=conf_thresh)
+                boxes, mask = self._detect_ctd_onnx(sess, work_rgb, conf_thresh=conf_thresh, tile_mode=tile_mode)
                 engine = "ctd_onnx"
             else:
                 boxes, mask = self._detect_fallback_opencv(work_rgb)
@@ -185,15 +187,123 @@ class VisionEngine:
             "elapsedMs": elapsed_ms,
             "width": w,
             "height": h,
+            "tiles": getattr(self, "_last_tile_note", "") if engine == "ctd_onnx" else "",
             "boxes": boxes,
             "maskDataUrl": encode_mask_png_data_url(mask),
         }
 
-    def _detect_ctd_onnx(self, sess, img_rgb: np.ndarray, conf_thresh=0.4, input_size=1024):
+    # ---- CTD 分块推理：大页不再被压到 1024 长边，小字保住分辨率 ----
+    def _tile_specs(self, w: int, h: int, input_size: int, tile_mode=None):
+        """按 1024px 目标边长切块；返回 (tiles, note)，tiles 为空表示整页单次推理。
+
+        每块外扩 12% 当重叠区，但只接收「框中心落在本块名义范围」的框——
+        跨缝的文字由完整覆盖它的那一块负责，不会出现两个半框。
+        OT_DETECT_TILE=0 关掉分块；=auto 默认；=数字 表示本次最多几块。
+        """
+        raw_mode = tile_mode if tile_mode not in (None, "") else os.environ.get("OT_DETECT_TILE", "auto")
+        mode = str(raw_mode).strip().lower()
+        if mode in ("0", "off", "false", "no", "none"):
+            return [], "off"
+        # auto：只有单次推理会被缩到 0.5 以下的大页才分块。1000~1700px 的常规页
+        # 实测分块后接缝处会把一个气泡拆成两个框（P4 右侧气泡），且耗时 +67%，
+        # 收益只有一个边缘小字 → 默认不分块，保持原有整页行为。
+        if mode in ("", "auto", "on", "true", "yes"):
+            if max(w, h) <= 2048:
+                return [], "single"
+        # auto 最多 4 块（2x2）：3000px 扫描页实测 3x3=9 块要 54s，2x2 约 25s，
+        # 分辨率已够（块内缩放 0.68，等同 1500px 常规页），性价比最好。
+        max_tiles = 4 if mode in ("", "auto", "on", "true", "yes") else 9
+        if mode not in ("", "auto", "on", "true", "yes", "1"):
+            try:
+                max_tiles = max(1, int(mode))
+            except ValueError:
+                max_tiles = 9
+        kx = min(3, max(1, int(math.ceil(w / float(input_size)))))
+        ky = min(3, max(1, int(math.ceil(h / float(input_size)))))
+        while kx * ky > max_tiles:
+            if ky >= kx and ky > 1:
+                ky -= 1
+            elif kx > 1:
+                kx -= 1
+            else:
+                break
+        if kx * ky <= 1:
+            return [], "single"
+
+        overlap = 0.12
+
+        def spans(dim: int, k: int):
+            cells = []
+            for i in range(k):
+                a = int(round(dim * i / k))
+                b = int(round(dim * (i + 1) / k))
+                pad = int(round((b - a) * overlap / 2.0))
+                cells.append((a, b, max(0, a - pad), min(dim, b + pad)))
+            return cells
+
+        tiles = []
+        for (ax, bx, x0, x1) in spans(w, kx):
+            for (ay, by, y0, y1) in spans(h, ky):
+                tiles.append({"x0": x0, "x1": x1, "y0": y0, "y1": y1, "core": (ax, ay, bx, by)})
+        return tiles, f"{kx}x{ky}"
+
+    def _detect_ctd_onnx(self, sess, img_rgb: np.ndarray, conf_thresh=0.4, input_size=1024, tile_mode=None):
         h, w = img_rgb.shape[:2]
+        tiles, note = self._tile_specs(w, h, input_size, tile_mode=tile_mode)
+        raw_boxes = []
+        raw_scores = []
+        if not tiles:
+            boxes_px, scores, full_mask = self._ctd_tile(sess, img_rgb, conf_thresh, input_size)
+            raw_boxes = boxes_px
+            raw_scores = scores
+            self._last_tile_note = "1x1"
+        else:
+            full_mask = np.zeros((h, w), dtype=np.uint8)
+            for t in tiles:
+                tile = img_rgb[t["y0"]:t["y1"], t["x0"]:t["x1"]]
+                if tile.size == 0:
+                    continue
+                boxes_px, scores, mask_t = self._ctd_tile(sess, tile, conf_thresh, input_size)
+                if mask_t is not None and mask_t.size:
+                    region = full_mask[t["y0"]:t["y1"], t["x0"]:t["x1"]]
+                    if region.shape == mask_t.shape:
+                        full_mask[t["y0"]:t["y1"], t["x0"]:t["x1"]] = np.maximum(region, mask_t)
+                ax, ay, bx, by = t["core"]
+                for (bxx, byy, bww, bhh), score in zip(boxes_px, scores):
+                    ccx = t["x0"] + bxx + bww / 2.0
+                    ccy = t["y0"] + byy + bhh / 2.0
+                    if ax <= ccx <= bx and ay <= ccy <= by:
+                        raw_boxes.append([t["x0"] + bxx, t["y0"] + byy, bww, bhh])
+                        raw_scores.append(score)
+            self._last_tile_note = note
+
+        boxes = []
+        if raw_boxes:
+            keep = cv2.dnn.NMSBoxes(raw_boxes, raw_scores, conf_thresh, 0.45)
+            if len(keep) > 0:
+                for idx in np.array(keep).flatten():
+                    x, y, bw, bh = raw_boxes[idx]
+                    boxes.append({
+                        "x": round(float(x) / w, 4),
+                        "y": round(float(y) / h, 4),
+                        "w": round(float(bw) / w, 4),
+                        "h": round(float(bh) / h, 4),
+                        "confidence": round(float(raw_scores[idx]), 3),
+                    })
+
+        # 用像素文字掩码做框精修（可选，OT_BOX_REFINE=1 开启）。
+        # 注意：实测密网点画风的漫画里 seg 掩码无法区分文字与图案墨迹，
+        # 高瘦拆分/低覆盖剔除容易误伤（P5 左边缘误检高条），默认关闭。
+        if os.environ.get("OT_BOX_REFINE") == "1":
+            boxes = self._refine_boxes_with_mask(boxes, full_mask, w, h)
+        return boxes, full_mask
+
+    def _ctd_tile(self, sess, tile_rgb: np.ndarray, conf_thresh=0.4, input_size=1024):
+        """单块 CTD 推理：返回像素坐标框 + 分数 + 与输入同尺寸的文字掩码。"""
+        h, w = tile_rgb.shape[:2]
         scale = min(input_size / w, input_size / h)
-        new_w, new_h = int(round(w * scale)), int(round(h * scale))
-        resized = cv2.resize(img_rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        new_w, new_h = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+        resized = cv2.resize(tile_rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
         canvas = np.full((input_size, input_size, 3), 114, dtype=np.uint8)
         canvas[:new_h, :new_w] = resized
@@ -223,8 +333,8 @@ class VisionEngine:
         else:
             full_mask = np.zeros((h, w), dtype=np.uint8)
 
-        raw_boxes = []
-        raw_scores = []
+        boxes_px = []
+        scores = []
         if blk_out is not None:
             for row in blk_out:
                 cx, cy, bw, bh, obj_conf = row[0], row[1], row[2], row[3], row[4]
@@ -238,29 +348,9 @@ class VisionEngine:
                 y2 = min(float(h), (cy + bh / 2.0) / scale)
                 if x2 - x1 < 8 or y2 - y1 < 8:
                     continue
-                raw_boxes.append([x1, y1, x2 - x1, y2 - y1])
-                raw_scores.append(score)
-
-        boxes = []
-        if raw_boxes:
-            keep = cv2.dnn.NMSBoxes(raw_boxes, raw_scores, conf_thresh, 0.45)
-            if len(keep) > 0:
-                for idx in np.array(keep).flatten():
-                    x, y, bw, bh = raw_boxes[idx]
-                    boxes.append({
-                        "x": round(float(x) / w, 4),
-                        "y": round(float(y) / h, 4),
-                        "w": round(float(bw) / w, 4),
-                        "h": round(float(bh) / h, 4),
-                        "confidence": round(float(raw_scores[idx]), 3),
-                    })
-
-        # 用像素文字掩码做框精修（可选，OT_BOX_REFINE=1 开启）。
-        # 注意：实测密网点画风的漫画里 seg 掩码无法区分文字与图案墨迹，
-        # 高瘦拆分/低覆盖剔除容易误伤（P5 左边缘误检高条），默认关闭。
-        if os.environ.get("OT_BOX_REFINE") == "1":
-            boxes = self._refine_boxes_with_mask(boxes, full_mask, w, h)
-        return boxes, full_mask
+                boxes_px.append([x1, y1, x2 - x1, y2 - y1])
+                scores.append(score)
+        return boxes_px, scores, full_mask
 
     def _refine_boxes_with_mask(self, boxes, mask, w, h):
         refined = []
@@ -416,9 +506,19 @@ class VisionEngine:
                 seed |= comp
         ring_bright = cv2.dilate(seed.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17)), iterations=1) > 0
         ring_dark = cv2.dilate(seed.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1) > 0
+        # 「白描边」的亮阈值不能用框内非笔画像素的中位数：白描边字（深色底页常见，
+        # 本页 b_2/b_3 就是）描边本身占了框内一大半，中位数会取到白，halo 判定永不
+        # 触发，擦完只剩一圈白鬼影。改为取「框内中位」与「窗口外框一圈中位」的较小
+        # 值 —— 深底取灰底、白气泡取白内壁，两种都判得对。
+        frame_vals = np.concatenate([
+            gray[0:2, :].ravel(), gray[-2:, :].ravel(),
+            gray[:, 0:2].ravel(), gray[:, -2:].ravel(),
+        ])
+        frame_l = float(np.median(frame_vals)) if frame_vals.size else bg_l
+        paint_l = min(bg_l, frame_l)
         # 白色描边可以离字 8px；深色抗锯齿只在 2px 内取，避免把贴字的气泡黑框线一起涂掉。
         halo = (ring_dark & (gray.astype(np.float32) < bg_l - 22.0)) | \
-               (ring_bright & (gray.astype(np.float32) > bg_l + 14.0) & (gray > 185))
+               (ring_bright & (gray.astype(np.float32) > paint_l + 14.0) & (gray > 185))
         m = np.logical_or(seed, halo).astype(np.uint8) * 255
         # 保留靠近框边的大块结构（气泡框线/人物头发压边），避免把外框涂掉
         n_lbl, lbls, stats, _ = cv2.connectedComponentsWithStats(seed.astype(np.uint8), connectivity=8)
@@ -432,6 +532,95 @@ class VisionEngine:
         if border.any():
             keep = cv2.dilate(border, np.ones((3, 3), np.uint8), iterations=1) > 0
             m[keep] = 0
+
+        # 气泡内部锁定：外扩窗口会把气泡黑框也圈进来，而框线离字往往不到 24px，
+        # 于是整圈边线被当成「文字描边」一起擦掉 —— 修完气泡只剩一团白，中文没法嵌回去。
+        # 做法：从框中心在「比底色亮」的连通区里长出气泡内部（白/浅色实心区），
+        # 把里面的暗色笔画当洞填上，然后只允许在这块内部擦字。
+        # 边框、气泡外的人物和网点都不在内部，自然不会被动到。
+        nh, nw = gray.shape
+        cxp = int(np.clip(round((bx1 + bx2) / 2.0) - ex1, 0, nw - 1))
+        cyp = int(np.clip(round((by1 + by2) / 2.0) - ey1, 0, nh - 1))
+        box_area = max(1, (bx2 - bx1) * (by2 - by1))
+        interior = None
+        interior_src = "none"
+        bright = (gray.astype(np.float32) > bg_l - 12.0).astype(np.uint8)
+        n_lbl2, lbl2, st2, _ = cv2.connectedComponentsWithStats(bright, connectivity=4)
+        # 种子点不能死认框中心：竖排字/居中压字时中心像素本身就是笔画，取不到标签，
+        # 于是整个 interior lock 静默失效、只剩轮廓回退（深色底页回退常失败）。
+        # 这里补一个「框内居中区域最亮点」当备选种子，两条种子任一条通过面积校验即采用。
+        seeds = [(cxp, cyp)]
+        bxi1 = int(np.clip(bx1 + (bx2 - bx1) * 0.2 - ex1, 0, nw - 1))
+        bxi2 = int(np.clip(bx2 - (bx2 - bx1) * 0.2 - ex1, 1, nw))
+        byi1 = int(np.clip(by1 + (by2 - by1) * 0.2 - ey1, 0, nh - 1))
+        byi2 = int(np.clip(by2 - (by2 - by1) * 0.2 - ey1, 1, nh))
+        if bxi2 > bxi1 + 2 and byi2 > byi1 + 2:
+            bright_probe = cv2.GaussianBlur(gray, (5, 5), 0)[byi1:byi2, bxi1:bxi2]
+            _, _, _, probe_loc = cv2.minMaxLoc(bright_probe)
+            seeds.append((bxi1 + int(probe_loc[0]), byi1 + int(probe_loc[1])))
+        for sx, sy in seeds:
+            lbl_seed = int(lbl2[sy, sx])
+            if lbl_seed == 0:
+                continue
+            comp = (lbl2 == lbl_seed).astype(np.uint8)
+            area = int(comp.sum())
+            # 上限放宽到 8 倍框面积：气泡常比字框大得多（本页测到 2.95 倍）。
+            if not (box_area * 0.45 <= area <= box_area * 8.0):
+                continue
+            filled = comp.copy()
+            ff_mask = np.zeros((nh + 2, nw + 2), np.uint8)
+            corner = None
+            for fy in (0, nh - 1):
+                for fx in (0, nw - 1):
+                    if filled[fy, fx] == 0:
+                        corner = (fx, fy)
+                        break
+                if corner is not None:
+                    break
+            if corner is None:
+                continue
+            cv2.floodFill(filled, ff_mask, corner, 1)  # 从窗口角上灌外部背景
+            holes = np.logical_or(filled == 0, comp > 0).astype(np.uint8) * 255
+            # 校验：这块「内部」必须真的把文字包在里面（笔画落在填洞区里）。
+            # 否则备选种子可能抓到旁边的白色身体/背景，把真正的字挡在钳制区之外。
+            # 包不住就换下一条种子，或退到轮廓回退。
+            if ctd.any() and float((holes > 0)[ctd].mean()) < 0.55:
+                continue
+            inset = max(2, int(round(min(bx2 - bx1, by2 - by1) * 0.010)))
+            k = inset * 2 + 1
+            interior = cv2.erode(holes, np.ones((k, k), np.uint8))
+            interior_src = "bright"
+            break
+        if interior is None:
+            # 回退：找「包住框中心的一圈暗色闭合轮廓」，在其内部擦字
+            dark_full = (gray.astype(np.float32) < bg_l - 40.0).astype(np.uint8) * 255
+            dark_full = cv2.morphologyEx(dark_full, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+            contours, _ = cv2.findContours(dark_full, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            best = None
+            best_area = 0.0
+            for cnt in contours:
+                area = cv2.contourArea(cnt)
+                if area < box_area * 1.05 or area > box_area * 6.0:
+                    continue
+                if cv2.pointPolygonTest(cnt, (float(cxp), float(cyp)), False) < 0:
+                    continue
+                if area > best_area:
+                    best_area = area
+                    best = cnt
+            if best is not None:
+                interior = np.zeros_like(m)
+                cv2.drawContours(interior, [best], -1, 255, thickness=cv2.FILLED)
+                inset = max(2, int(round(min(bx2 - bx1, by2 - by1) * 0.012)))
+                k = inset * 2 + 1
+                interior = cv2.erode(interior, np.ones((k, k), np.uint8))
+                interior_src = "contour"
+        if interior is not None and int(interior.sum()) > 0:
+            m = np.logical_and(m > 0, interior > 0).astype(np.uint8) * 255
+        else:
+            interior_src = "none"
+        if os.environ.get("OT_MASK_DEBUG") == "1":
+            print(f"[mask] box x={bx1}-{bx2} y={by1}-{by2} interior={interior_src} "
+                  f"mask_px={int((m > 127).sum())}", flush=True)
         return ex1, ey1, ex2, ey2, m
 
     def inpaint(self, img_rgb: np.ndarray, mask_u8: np.ndarray, boxes: list, pad_px=96, dilate_px=2):
@@ -456,7 +645,18 @@ class VisionEngine:
                 if x2 - x1 < 4 or y2 - y1 < 4:
                     continue
                 roi = gray[y1:y2, x1:x2]
-                ink = (roi < 140).astype(np.uint8) * 255
+                # 前端没传掩码时的兜底种子：不能再用固定阈值 140。深色底页（本页
+                # 气泡外就是 125 左右的灰底）整框都低于 140，会被当成满屏笔画涂白。
+                # 改为「框边一圈的中位亮度」当作局部底色，再按相对暗度取笔画。
+                ring_vals = np.concatenate([
+                    roi[0:2, :].ravel(), roi[-2:, :].ravel(),
+                    roi[:, 0:2].ravel(), roi[:, -2:].ravel(),
+                ])
+                bg_local = float(np.median(ring_vals)) if ring_vals.size else float(np.median(roi))
+                if bg_local < 40.0:
+                    bg_local = float(np.median(roi))
+                thr = float(np.clip(bg_local * 0.62, 55.0, 165.0))
+                ink = (roi < thr).astype(np.uint8) * 255
                 mask_u8[y1:y2, x1:x2] = np.maximum(mask_u8[y1:y2, x1:x2], ink)
 
         regions = boxes if boxes else [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}]
@@ -510,6 +710,22 @@ class VisionEngine:
                             is_dot_screen = True
                     if not is_dot_screen:
                         fill_color = cand
+                        is_solid = True
+            if not is_solid:
+                # 局部均匀底判定：掩码边缘 3px 内颜色高度一致时（深色灰底 / 纯白气泡），
+                # 直接铺这块底色，不把洞丢给 LaMa。512 的 LaMa 在一堆小洞上常涂出成团
+                # 白块 —— 白描边字擦完就变成鬼影。判定不过（网点/渐变）仍走上色。
+                bm_hit = bm > 127
+                win_rgb = img_rgb[ey1:ey2, ex1:ex2]
+                near = cv2.dilate(bm_hit.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+                near = np.logical_and(near, ~bm_hit)
+                if int(near.sum()) >= 200:
+                    near_vals = win_rgb[near].astype(np.int16)
+                    med_n = np.median(near_vals, axis=0)
+                    dev = np.max(np.abs(near_vals - med_n), axis=1)
+                    inl = dev <= 18.0
+                    if float(np.mean(inl)) >= 0.85 and float(np.std(near_vals[inl])) < 12.0:
+                        fill_color = med_n.astype(np.uint8)
                         is_solid = True
             prepared.append((b, ex1, ey1, ex2, ey2, bm, is_solid, fill_color))
 
@@ -836,6 +1052,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     conf_thresh=float(body.get("confThreshold", 0.38)),
                     mask_dilate=int(body.get("maskDilate", 3)),
                     denoise_screentone=bool(body.get("denoiseScreentone", False)),
+                    tile_mode=body.get("tileMode"),
                 )
                 return self._send_json(200, result)
 
