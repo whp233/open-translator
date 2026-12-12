@@ -11,7 +11,7 @@
 
   <header class="topbar">
     <div class="brand-group">
-      <span class="logo" aria-hidden="true">OT</span>
+      <button class="logo" id="overviewBtn" title="工程总览：进度 / 节点 / 最近任务" aria-label="打开工程总览">OT</button>
       <select id="projectSelect" title="切换漫画工程" aria-label="当前工程"></select>
       <button id="newProjectBtn" class="ghost icon-btn" title="新建工程" aria-label="新建工程"></button>
       <details class="pop" id="projectMenuPop">
@@ -67,6 +67,16 @@
       <button id="settingsBtn" class="ghost icon-btn" title="API 与视觉节点设置" aria-label="设置"></button>
     </div>
   </header>
+
+  <div id="jobBar" class="job-bar hidden" role="status" aria-live="polite">
+    <span class="job-spinner" aria-hidden="true"></span>
+    <span id="jobLabel">批量处理 0/0</span>
+    <div class="job-track"><i id="jobFill"></i></div>
+    <span id="jobFailureCount" class="job-fail-count"></span>
+    <button id="jobReviewBtn" class="ghost hidden">查看失败</button>
+    <button id="jobStopBtn" class="ghost danger hidden">停止</button>
+    <button id="jobCloseBtn" class="ghost icon-btn hidden" title="关闭任务条" aria-label="关闭任务条">×</button>
+  </div>
 
   <main class="workspace" id="mainStage">
     <nav class="rail" id="toolGrid" aria-label="画布工具">
@@ -170,7 +180,10 @@
           <div class="empty-card">
             <h2>拖入漫画页，开始汉化</h2>
             <p>支持批量导入 JPG / PNG / WebP，按文件名自然顺序排列。导入后点击顶部「处理本页」或「批量处理全部页」。</p>
-            <label class="btn-primary" for="imageUploadInput">选择漫画图片</label>
+            <div class="empty-actions">
+              <label class="btn-primary" for="imageUploadInput">选择漫画图片</label>
+              <button id="emptyOverviewBtn" class="ghost" type="button">打开工程总览</button>
+            </div>
           </div>
         </div>
         <div id="canvasTransform" class="canvas-transform hidden">
@@ -254,9 +267,13 @@
             <label class="prop-field full">字体
               <select id="tsFontFamily">
                 <option value="sans">标准黑体（对话推荐）</option>
-                <option value="serif">标准宋体（独白推荐）</option>
+                <option value="gothic">思源黑体 / Noto Sans</option>
                 <option value="heavy">粗黑体（爆发 / 强调）</option>
                 <option value="round">圆体 / 柔和</option>
+                <option value="serif">标准宋体（独白推荐）</option>
+                <option value="mincho">明朝 / 思源宋体</option>
+                <option value="kaiti">楷体（手写 / 古风）</option>
+                <option value="fangsong">仿宋（公文 / 旁白）</option>
               </select>
             </label>
             <label class="prop-field full">字号 (px)
@@ -374,7 +391,7 @@
       </div>
       <div id="workerStatusBox" class="hint-box">尚未检测视觉节点状态</div>
       <section class="worker-guide" aria-label="手机算力节点连接指南">
-        <h3>手机协同模式（骁龙 7+ Gen 3）</h3>
+        <h3>手机协同模式（骁龙 7s Gen 3）</h3>
         <p><strong>方式一 · 局域网无线协同：</strong>手机 Termux 在仓库根目录运行 <code>bash worker/start-lan.sh</code>（或在 <code>worker/</code> 目录运行 <code>bash start-lan.sh</code>），把终端打印出的局域网地址（如 <code>http://192.168.x.x:8765</code>）与 6 位配对码填入上方即可。</p>
         <p><strong>方式二 · USB 有线零配置：</strong>手机插线后电脑执行 <code>adb forward tcp:8765 tcp:8765</code>，地址保持 <code>http://127.0.0.1:8765</code>。</p>
         <p class="worker-note">当前 Worker 使用 ONNX Runtime CPU 后端（尚未启用 Hexagon NPU）。建议通过切框/修图后的耗时对比，决定是否将任务分流到手机。</p>
@@ -382,6 +399,23 @@
       </section>
 
       <details><summary style="cursor:pointer;font-size:12px;color:var(--muted)">最近一次 OCR 原始输出</summary><pre id="rawOcrOutput" class="raw-pre">（尚未执行 OCR）</pre></details>
+
+      <h3>默认排版字体（汉化嵌字）</h3>
+      <label class="field">新建气泡与未指定字体的气泡默认字体
+        <select id="defaultFontFamilyInput">
+          <option value="sans">标准黑体（对话推荐）</option>
+          <option value="gothic">思源黑体 / Noto Sans</option>
+          <option value="heavy">粗黑体（爆发 / 强调）</option>
+          <option value="round">圆体 / 柔和</option>
+          <option value="serif">标准宋体（独白推荐）</option>
+          <option value="mincho">明朝 / 思源宋体</option>
+          <option value="kaiti">楷体（手写 / 古风）</option>
+          <option value="fangsong">仿宋（公文 / 旁白）</option>
+        </select>
+      </label>
+      <label class="field">初翻自动字号上限（px，越大字越大；点「适配字号」同样生效）
+        <input id="defaultFontSizeCapInput" type="number" min="18" max="96" step="2" value="40" />
+      </label>
 
       <div class="dlg-row end"><button id="saveSettingsBtn" class="primary">保存设置</button></div>
     </div>
@@ -442,6 +476,36 @@
         <kbd>Alt + ← / →</kbd><span>切换上一页 / 下一页</span>
         <kbd>Ctrl + S</kbd><span>立即保存工程与修补层</span>
       </div>
+    </div>
+  </dialog>
+
+  <!-- 批量失败页清单 -->
+  <dialog id="failuresDialog">
+    <div class="dlg">
+      <div class="dlg-head"><h2>批量处理失败页</h2><button id="closeFailuresBtn" class="ghost">关闭</button></div>
+      <p class="hint-box">点击文件名可跳到该页检查。修复后重新点「处理本页」即可。</p>
+      <ul id="failuresList" class="failure-list"></ul>
+    </div>
+  </dialog>
+
+  <!-- 工程总览：项目 / 处理进度 / 模型状态 / 最近任务 -->
+  <dialog id="overviewDialog">
+    <div class="dlg ov-dialog">
+      <div class="dlg-head"><h2>工程总览</h2><button id="closeOverviewBtn" class="ghost">关闭</button></div>
+      <div class="ov-head">
+        <div class="ov-title"><strong id="ovProjectName">工程</strong><span id="ovStats"></span></div>
+        <div class="ov-pct"><b id="ovPercent">0%</b><span>整体完成度</span></div>
+      </div>
+      <div class="ov-progress"><i id="ovBar"></i></div>
+      <div id="ovStages" class="ov-stages"></div>
+      <div class="ov-status">
+        <span id="ovWorker"></span>
+        <span id="ovApi"></span>
+      </div>
+      <h3>页面进度</h3>
+      <div id="ovPages" class="ov-pages"></div>
+      <h3>最近任务</h3>
+      <ul id="ovRecent" class="ov-recent"></ul>
     </div>
   </dialog>
 

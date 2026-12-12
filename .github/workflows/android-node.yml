@@ -1,0 +1,69 @@
+name: android-node
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [review/luna-ui-fixes, feat/android-node]
+    paths:
+      - "mobile-node/**"
+      - ".github/workflows/android-node.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # ubuntu-latest 镜像自带 Android SDK（ANDROID_HOME 已设、licenses 已接受）。
+      # 不用 android-actions/setup-android@v3：它会安装已被下架的旧 'tools' 包，sdkmanager 退出码 1（2026-12-12 实测失败）。
+      # 这里只做幂等补装：compileSdk 36 平台 + 匹配 build-tools（SDK 目录 root 属主，需 sudo）。
+      - name: Ensure Android SDK components (platform 36)
+        run: |
+          set -e
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SM" ]; then SM="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)"; fi
+          echo "sdkmanager: $SM"
+          yes | sudo "$SM" --licenses >/dev/null 2>&1 || true
+          sudo "$SM" "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
+          ls "$ANDROID_HOME/platforms" | sed 's/^/installed platform: /'
+
+      - name: Restore fixed release keystore (Secrets; 缺省时跳过，debug 包走默认签名)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            mkdir -p "$RUNNER_TEMP/ks"
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ks/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/ks/release.jks" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_STORE_PASSWORD=$KEY_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "keystore=present"
+          else
+            echo "keystore=absent (Secrets 未配置，本地先验证可编译)"
+          fi
+
+      - name: Build debug APK
+        working-directory: mobile-node
+        env:
+          # runner 镜像 /home/runner/.config 不可写，AGP 无法在默认位置生成 debug keystore；
+          # 重定向 android 用户目录到可写的 runner.temp。
+          ANDROID_USER_HOME: ${{ runner.temp }}/android-user-home
+        run: |
+          mkdir -p "$ANDROID_USER_HOME"
+          ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ot-node-debug-apk
+          path: mobile-node/app/build/outputs/apk/debug/*.apk

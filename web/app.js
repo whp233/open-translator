@@ -2,9 +2,14 @@ import {
   state, currentPage, currentBox, stageStatus, STAGE_KEYS,
   saveSettingsToStorage, loadTheme, applyTheme, history, cloneBoxes, isSfxKept,
 } from './js/state.js';
+import { isPageComplete, projectProgress, STAGE_LABELS } from './js/progress.js';
+import {
+  detectPage, ocrPage, inpaintPage, translatePage, processPage,
+  runCommand,
+} from './js/commands.js';
 import { api, escapeHtml, loadImage, readFileAsDataUrl } from './js/api.js';
 import { hydrateIcons } from './js/icons.js';
-import { PRESETS, autoFitBoxFont } from './js/typeset.js';
+import { PRESETS, autoFitBoxFont, FONT_FAMILY_OPTIONS, normalizeFontFamily } from './js/typeset.js';
 import { buildBubbleCollage } from './js/collage.js';
 import { buildZipBlob, canvasToPngBytes } from './js/zip.js';
 import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine.js';
@@ -120,7 +125,33 @@ const els = {
   pageCount: document.getElementById('pageCount'),
   statusText: document.getElementById('statusText'),
 
+  jobBar: document.getElementById('jobBar'),
+  jobLabel: document.getElementById('jobLabel'),
+  jobFill: document.getElementById('jobFill'),
+  jobFailureCount: document.getElementById('jobFailureCount'),
+  jobStopBtn: document.getElementById('jobStopBtn'),
+  jobReviewBtn: document.getElementById('jobReviewBtn'),
+  jobCloseBtn: document.getElementById('jobCloseBtn'),
+  failuresDialog: document.getElementById('failuresDialog'),
+  failuresList: document.getElementById('failuresList'),
+
+  overviewBtn: document.getElementById('overviewBtn'),
+  overviewDialog: document.getElementById('overviewDialog'),
+  closeOverviewBtn: document.getElementById('closeOverviewBtn'),
+  emptyOverviewBtn: document.getElementById('emptyOverviewBtn'),
+  ovProjectName: document.getElementById('ovProjectName'),
+  ovStats: document.getElementById('ovStats'),
+  ovPercent: document.getElementById('ovPercent'),
+  ovBar: document.getElementById('ovBar'),
+  ovStages: document.getElementById('ovStages'),
+  ovWorker: document.getElementById('ovWorker'),
+  ovApi: document.getElementById('ovApi'),
+  ovPages: document.getElementById('ovPages'),
+  ovRecent: document.getElementById('ovRecent'),
+
   settingsDialog: document.getElementById('settingsDialog'),
+  defaultFontFamilyInput: document.getElementById('defaultFontFamilyInput'),
+  defaultFontSizeCapInput: document.getElementById('defaultFontSizeCapInput'),
   closeSettingsBtn: document.getElementById('closeSettingsBtn'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
   apiKeyInput: document.getElementById('apiKeyInput'),
@@ -150,8 +181,111 @@ const els = {
   closeHelpBtn: document.getElementById('closeHelpBtn'),
 };
 
-let runningBatch = false;
 let busyStage = null; // 'detect' | 'ocr' | 'inpaint' | 'translate' | null
+const stateBatch = { stop: false };
+
+/** 批量/导出任务状态（顶栏任务条 + 失败清单） */
+const job = {
+  running: false,
+  stopped: false,
+  kind: '', // 'batch' | 'export'
+  total: 0,
+  current: 0,
+  label: '',
+  failures: [],
+};
+
+const RECENT_KEY = 'open_translator_recent_v1';
+
+function loadRecent() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function pushRecent(label, ok, detail = '') {
+  try {
+    const list = loadRecent();
+    list.unshift({
+      label,
+      ok,
+      detail,
+      time: new Date().toLocaleString('zh-CN', { hour12: false }),
+    });
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12)));
+  } catch {
+    // localStorage 不可用时静默跳过
+  }
+}
+
+function renderJobBar() {
+  if (!els.jobBar) return;
+  const active = job.running || job.failures.length > 0 || job.stopped;
+  els.jobBar.classList.toggle('hidden', !active);
+  if (!active) return;
+  const pct = job.total ? Math.round((job.current / job.total) * 100) : 0;
+  els.jobLabel.textContent = job.running
+    ? `${job.kind === 'export' ? '导出中' : '批量处理'} ${job.current}/${job.total}${job.label ? `：${job.label}` : ''}`
+    : `${job.stopped ? '已停止' : '已完成'} ${job.current}/${job.total}`;
+  els.jobFill.style.width = `${pct}%`;
+  els.jobFailureCount.textContent = job.failures.length ? `${job.failures.length} 页失败` : '';
+  els.jobStopBtn.classList.toggle('hidden', !(job.running && job.kind === 'batch'));
+  els.jobReviewBtn.classList.toggle('hidden', !job.failures.length);
+  els.jobCloseBtn?.classList.toggle('hidden', job.running);
+}
+
+function showFailureList() {
+  if (!job.failures.length) return;
+  els.failuresList.innerHTML = job.failures
+    .map((f) => `<li><button class="failure-page" data-fail-page="${f.pageId}">${escapeHtml(f.filename)}</button><span>${escapeHtml(f.error)}</span></li>`)
+    .join('');
+  els.failuresDialog.showModal();
+}
+
+function renderOverview() {
+  if (!state.project || !els.overviewDialog) return;
+  const project = state.project;
+  const p = projectProgress(project);
+  els.ovProjectName.textContent = project.name || '未命名工程';
+  els.ovStats.textContent = `${p.total} 页 · 已完成 ${p.donePages} 页 · 待处理 ${p.pendingPages} 页`;
+  els.ovPercent.textContent = `${p.percent}%`;
+  els.ovBar.style.width = `${p.percent}%`;
+  els.ovStages.innerHTML = STAGE_KEYS.map((k) => {
+    const n = p.stages[k];
+    const w = p.total ? Math.round((n / p.total) * 100) : 0;
+    return `<div class="ov-stage"><span>${STAGE_LABELS[k]}</span><b>${n}/${p.total}</b><i><em style="width:${w}%"></em></i></div>`;
+  }).join('');
+  const online = els.workerBadge.dataset.online === 'true';
+  els.ovWorker.textContent = online
+    ? `视觉节点：${els.workerBadge.querySelector('.label')?.textContent || '在线'}`
+    : '视觉节点：离线 / 未检测（点顶栏节点徽标刷新）';
+  els.ovApi.textContent = state.settings.apiKey
+    ? 'DeepSeek API：浏览器已填 Key'
+    : 'DeepSeek API：使用服务端 .env 或尚未配置';
+  els.ovPages.innerHTML = (project.pages || []).map((pg, i) => {
+    const st = stageStatus(pg);
+    const done = isPageComplete(pg, project);
+    const dots = STAGE_KEYS.map((k) => `<i class="${st[k].done ? 'on' : ''}"></i>`).join('');
+    const thumb = `/api/projects/${project.id}/files/raw/${encodeURIComponent(pg.rawFile)}`;
+    return `<button class="ov-page ${done ? 'done' : ''} ${pg.id === state.pageId ? 'active' : ''}" data-ov-page="${pg.id}" title="${escapeHtml(pg.originalFilename)}">
+      <img src="${thumb}" loading="lazy" alt="P${i + 1}" />
+      <span class="ov-page-no">P${i + 1}</span><span class="dots">${dots}</span>
+    </button>`;
+  }).join('') || '<p class="empty-pane">工程里还没有页面，导入图源后会显示在这里。</p>';
+  const recent = loadRecent();
+  els.ovRecent.innerHTML = recent.length
+    ? recent.map((r) => `<li><span>${escapeHtml(r.label)}</span><time>${escapeHtml(r.time)}</time><em data-tone="${r.ok ? 'ok' : 'bad'}">${r.ok ? '成功' : '失败'}</em></li>`).join('')
+    : '<li class="empty-pane">暂无任务记录。执行「处理本页」或批量后会记录在这里。</li>';
+}
+
+function openOverview() {
+  if (!els.overviewDialog) return;
+  renderOverview();
+  if (!els.overviewDialog.open) els.overviewDialog.showModal();
+}
 
 function setStatus(msg) {
   els.statusText.textContent = msg;
@@ -228,19 +362,25 @@ function renderPipeline() {
   const next = STAGE_KEYS.find((k) => !st[k].done);
   els.pipeline.classList.toggle('no-page', !page);
 
+  const batchRunning = job.running && job.kind === 'batch';
   STAGE_KEYS.forEach((k) => {
     const li = els.pipeline.querySelector(`[data-stage="${k}"]`);
     const btn = li.querySelector('button');
     li.classList.toggle('done', st[k].done);
     li.classList.toggle('next', !!page && k === next && !busyStage);
     li.classList.toggle('running', busyStage === k);
-    btn.disabled = !page || Boolean(busyStage) || runningBatch;
+    btn.disabled = !page || Boolean(busyStage) || batchRunning;
     li.querySelector('small').textContent = st[k].meta;
   });
 
   const allDone = !!page && !next;
-  els.runAllBtn.disabled = !page || allDone || Boolean(busyStage) || runningBatch;
-  els.runAllBtn.textContent = runningBatch ? '批量处理中…' : allDone ? '本页已完成' : next && next !== 'detect' ? '继续处理' : '处理本页';
+  els.runAllBtn.classList.toggle('danger', batchRunning);
+  els.runAllBtn.disabled = batchRunning ? false : (!page || allDone || Boolean(busyStage) || job.running);
+  els.runAllBtn.textContent = batchRunning
+    ? '停止批量'
+    : job.running && job.kind === 'export'
+      ? '导出中…'
+      : allDone ? '本页已完成' : next && next !== 'detect' ? '继续处理' : '处理本页';
 }
 
 function switchTab(tabName) {
@@ -319,17 +459,23 @@ history.onChange = () => {
   els.redoBtn.disabled = !history.canRedo();
 };
 
-async function refreshWorkerHealth(quiet = true) {
+async function refreshWorkerHealth(quiet = true, override = null) {
+  const workerUrl = override?.workerUrl ?? state.settings.workerUrl;
+  const workerToken = override ? (override.workerToken || '') : (state.settings.workerToken || '');
   try {
-    const headers = state.settings.workerToken ? { 'x-worker-token': state.settings.workerToken } : undefined;
-    const info = await api(`/api/worker/health?url=${encodeURIComponent(state.settings.workerUrl)}`, { headers });
+    const headers = workerToken ? { 'x-worker-token': workerToken } : undefined;
+    const info = await api(`/api/worker/health?url=${encodeURIComponent(workerUrl)}`, { headers });
     const ctd = info.models?.ctd ? 'CTD' : 'OpenCV';
     const lama = info.models?.lama ? 'LaMa' : 'Telea';
     const backend = info.executionProvider || (info.onnxruntime ? 'CPUExecutionProvider' : 'OpenCV fallback');
     const runtime = info.onnxruntime ? `ORT ${info.onnxruntime}` : '无 ONNX Runtime';
     const memoryMode = info.lowMemMode ? '低内存模式' : '常规内存';
     const rtt = Number.isFinite(info.roundTripMs) ? `延迟 ${info.roundTripMs}ms` : '';
-    const authHint = info.authRequired ? (state.settings.workerToken ? '已配对' : '需填写配对码') : '免密';
+    const authHint = !info.authRequired
+      ? '免密'
+      : info.authOk
+        ? '已配对'
+        : (workerToken ? '配对码无效' : '需填写配对码');
     els.workerBadge.dataset.online = 'true';
     els.workerBadge.querySelector('.label').textContent = `${ctd}+${lama}`;
     els.workerStatusBox.textContent = `连接成功 (${info.machine || info.platform || 'unknown'}) | ${runtime} | ${backend} | ${memoryMode} | ${authHint}${rtt ? ' | ' + rtt : ''} | CTD: ${info.models?.ctd ? '已就绪' : 'OpenCV兜底'} | LaMa: ${info.models?.lama ? info.models.lamaFile : 'Telea兜底'}`;
@@ -427,7 +573,7 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
   if (askOverwrite && page.boxes.some((b) => (b.translatedText || '').trim())) {
     const ok = await showModalConfirm({
       title: '重新切框确认',
-      message: '重新切框将替换本页现有的气泡框与译文内容，确定继续吗？',
+      message: '重新切框将替换本页现有的气泡框与译文内容（若 CTD 未检测到气泡，会自动保留原框），确定继续吗？',
       confirmText: '重新切框',
       danger: true,
     });
@@ -439,30 +585,33 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
   renderPipeline();
   setStatus('正在调用 CTD 检测气泡与文字掩码...');
   try {
-    const res = await api('/api/worker/detect', {
-      method: 'POST',
-      body: JSON.stringify({
-        projectId: state.project.id,
-        pageId: page.id,
-        workerUrl: state.settings.workerUrl,
-        workerToken: state.settings.workerToken || '',
-        confThreshold: Number(state.settings.detectConf ?? 0.38),
-        maskDilate: Number(state.settings.detectDilate ?? 3),
-        denoiseScreentone: Boolean(state.settings.detectDenoise),
-      }),
+    const { res, preserved } = await detectPage({
+      projectId: state.project.id,
+      page,
+      settings: state.settings,
     });
-    page.boxes = res.page?.boxes || res.boxes || [];
-    page.maskFile = res.page?.maskFile || page.maskFile;
+
+    // 检测 0 框时服务端已把空框写入磁盘；必须立即把前端原框写回，避免刷新后丢译文
+    if (preserved) {
+      await saveProjectNow({ silent: true });
+      showToast('CTD 未检测到气泡，已保留本页原有气泡与译文', 'info', 4500);
+      setStatus('切框完成：未检测到新气泡，已保留原有框');
+    }
+
     if (page.id === state.pageId) {
-      history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'CTD 切框' });
+      if (!preserved) {
+        history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'CTD 切框' });
+      }
       maskCtx.clearRect(0, 0, state.maskCanvas.width, state.maskCanvas.height);
       await canvas.loadLayerIfExists(page.maskFile, 'mask', maskCtx);
       canvas.requestComposite();
       renderBoxList(els);
     }
     renderPageList(els);
-    const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
-    setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡`);
+    if (!preserved) {
+      const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
+      setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡`);
+    }
     return true;
   } catch (err) {
     showToast(`切框失败: ${err.message}`, 'error');
@@ -484,67 +633,38 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null } = {}) {
   renderPipeline();
   setStatus(targetBoxIds ? '正在重识选中气泡...' : '正在逐泡裁切加白边并调用云端 OCR...');
   try {
-    try {
-      const res = await api('/api/ocr-bubbles', {
-        method: 'POST',
-        body: JSON.stringify({
-          projectId: state.project.id,
-          pageId: page.id,
-          boxes: page.boxes,
-          boxIds: targetBoxIds || undefined,
-          baseUrl: state.settings.baseUrl,
-          workerUrl: state.settings.workerUrl,
-          workerToken: state.settings.workerToken || '',
-        }),
-      });
-      // 核心修复：务必将服务端识别回填的 boxes 同步回前端内存对象！
-      if (Array.isArray(res.page?.boxes)) {
-        page.boxes = res.page.boxes;
-      }
-      page.ocrRawText = res.page?.ocrRawText || '';
-      if (page.id === state.pageId) {
-        history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'OCR 识字' });
-        els.rawOcrOutput.textContent = page.ocrRawText || '（空返回）';
-        renderBoxList(els);
-        syncTypesetInspector(els);
-      }
-      renderPageList(els);
-      const emptyLeft = (res.results || []).filter((r) => !r.text).length;
-      if (emptyLeft > 0) {
-        showToast(`识字完成 ${res.updated}/${res.total}（${emptyLeft} 个未检出文字，可调框后单点「重识」）`, 'info', 4500);
-      }
-      setStatus(`逐泡 OCR 完成：更新 ${res.updated}/${res.total} 个气泡原文`);
-      return true;
-    } catch (bubbleErr) {
-      if (targetBoxIds) throw bubbleErr;
-      setStatus(`视觉节点离线 (${bubbleErr.message})，回退编号拼图模式...`);
-    }
-
-    // 视觉节点离线兜底拼图 OCR
-    const collage = buildBubbleCollage(state.rawImg, page.boxes);
-    const res = await api('/api/ocr-collage', {
-      method: 'POST',
-      body: JSON.stringify({
-        collageDataUrl: collage.dataUrl,
-        boxIds: collage.boxIds,
-        baseUrl: state.settings.baseUrl,
-      }),
+    const result = await ocrPage({
+      projectId: state.project.id,
+      page,
+      settings: state.settings,
+      targetBoxIds,
+      rawImg: state.rawImg,
     });
-    const map = new Map((res.items || []).map((it) => [it.id, it.text]));
-    let filled = 0;
-    for (const b of page.boxes) {
-      const txt = map.get(b.id);
-      if (txt) { b.originalText = txt; filled++; }
-    }
-    page.ocrRawText = res.rawText || '';
+
     if (page.id === state.pageId) {
-      history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: '拼图 OCR' });
+      history.push({
+        type: 'boxes',
+        before: beforeBoxes,
+        after: cloneBoxes(page.boxes),
+        label: result.via === 'collage' ? '拼图 OCR' : 'OCR 识字',
+      });
       els.rawOcrOutput.textContent = page.ocrRawText || '（空返回）';
       renderBoxList(els);
+      syncTypesetInspector(els);
     }
+    // 服务端已保存逐泡结果；拼图回退是前端回填，必须显式保存
     await saveProjectNow({ silent: true });
     renderPageList(els);
-    setStatus(`拼图 OCR 完成：已回填 ${filled}/${page.boxes.length} 个气泡原文`);
+
+    if (result.via === 'collage') {
+      setStatus(`视觉节点离线${result.fallbackReason ? `（${result.fallbackReason}）` : ''}，已回退拼图 OCR：回填 ${result.filled}/${result.total} 个气泡原文`);
+    } else {
+      const emptyLeft = (result.res.results || []).filter((r) => !r.text).length;
+      if (emptyLeft > 0) {
+        showToast(`识字完成 ${result.filled}/${result.total}（${emptyLeft} 个未检出文字，可调框后单点「重识」）`, 'info', 4500);
+      }
+      setStatus(`逐泡 OCR 完成：更新 ${result.filled}/${result.total} 个气泡原文`);
+    }
     return true;
   } catch (err) {
     showToast(`OCR 失败: ${err.message}`, 'error');
@@ -562,22 +682,16 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
   renderPipeline();
   setStatus(targetIds ? '正在对选中气泡执行局部修补...' : '正在执行分级修图（纯色无损填白 + 复杂网点局部 LaMa）...');
   try {
-    const res = await api('/api/worker/inpaint', {
-      method: 'POST',
-      body: JSON.stringify({
-        projectId: state.project.id,
-        pageId: page.id,
-        workerUrl: state.settings.inpaintWorkerUrl || state.settings.workerUrl,
-        workerToken: state.settings.workerToken || '',
-        boxes: page.boxes,
-        targetIds: targetIds || undefined,
-      }),
+    const { res } = await inpaintPage({
+      projectId: state.project.id,
+      page,
+      settings: state.settings,
+      targetIds,
     });
 
     if (res.partial && res.inpaintDataUrl && page.id === state.pageId) {
       const patchImg = await loadImage(res.inpaintDataUrl);
       const W = state.autoCanvas.width, H = state.autoCanvas.height;
-      const before = autoCtx.getImageData(0, 0, W, H);
       for (const bid of targetIds) {
         const box = page.boxes.find((b) => b.id === bid);
         if (!box) continue;
@@ -585,15 +699,11 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
         const by = Math.max(0, Math.floor(box.y * H) - 6);
         const bw = Math.min(W - bx, Math.ceil(box.w * W) + 12);
         const bh = Math.min(H - by, Math.ceil(box.h * H) + 12);
+        // 只备份补丁矩形，避免在 4GB 内存机器上复制整页 ImageData
+        const before = autoCtx.getImageData(bx, by, bw, bh);
         autoCtx.drawImage(patchImg, bx, by, bw, bh, bx, by, bw, bh);
         const after = autoCtx.getImageData(bx, by, bw, bh);
-        const beforePatch = new ImageData(bw, bh);
-        for (let y = 0; y < bh; y++) {
-          const srcOff = ((by + y) * W + bx) * 4;
-          const dstOff = y * bw * 4;
-          beforePatch.data.set(before.data.subarray(srcOff, srcOff + bw * 4), dstOff);
-        }
-        history.push({ type: 'layer', layer: 'auto', rect: { x: bx, y: by, w: bw, h: bh }, before: beforePatch, after, label: '单框 AI 修补' });
+        history.push({ type: 'layer', layer: 'auto', rect: { x: bx, y: by, w: bw, h: bh }, before, after, label: '单框 AI 修补' });
       }
       state.dirtyAuto = true;
       canvas.requestComposite();
@@ -602,7 +712,6 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
       return true;
     }
 
-    page.autoInpaintFile = res.autoInpaintFile;
     if (page.id === state.pageId) {
       autoCtx.clearRect(0, 0, state.autoCanvas.width, state.autoCanvas.height);
       await canvas.loadLayerIfExists(page.autoInpaintFile, 'auto', autoCtx);
@@ -639,40 +748,33 @@ function collectPrevPagesContext(page) {
 
 async function runTranslateStage(page = currentPage(), { targetIds = null } = {}) {
   if (!page || !page.boxes.length) { showToast('当前页没有气泡框', 'error'); return false; }
-  const translatable = page.boxes.filter((b) => !isSfxKept(b) && (b.originalText || '').trim());
-  if (!translatable.length) {
-    showToast('没有可翻译的原文（请先识字或关闭「拟声不译」）', 'error');
-    return false;
-  }
+  const project = state.project;
   const beforeBoxes = cloneBoxes(page.boxes);
   busyStage = 'translate';
   renderPipeline();
   setStatus(targetIds ? '正在重翻选中气泡...' : '正在结合前页上下文与术语表 AI 初翻...');
   try {
-    const res = await api('/api/translate', {
-      method: 'POST',
-      body: JSON.stringify({
-        boxes: translatable,
-        targetIds: targetIds || undefined,
-        prevContext: collectPrevPagesContext(page),
-        glossary: state.project.glossary || [],
-        workContext: els.workContextInput.value.trim(),
-        projectName: state.project.name || '',
-        stylePrompt: els.stylePromptInput.value || '',
-        baseUrl: state.settings.baseUrl,
-        model: state.settings.chatModel,
-      }),
+    const { res, updated } = await translatePage({
+      projectId: project.id,
+      project,
+      page,
+      settings: state.settings,
+      targetIds,
+      prevContext: collectPrevPagesContext(page),
+      glossary: project.glossary || [],
+      workContext: els.workContextInput.value.trim(),
+      projectName: project.name || '',
+      stylePrompt: els.stylePromptInput.value || '',
     });
-    const map = new Map((res.translations || []).map((t) => [t.id, t]));
+
+    // 只对本次真正翻到的气泡自动适字号，避免覆盖用户手工调过的样式
+    const translatedIds = new Set((res.translations || []).map((t) => t.id));
+    const imgW = page.width || state.rawImg?.naturalWidth || 0;
+    const imgH = page.height || state.rawImg?.naturalHeight || 0;
     for (const box of page.boxes) {
-      const hit = map.get(box.id);
-      if (hit && hit.text) {
-        box.translatedText = hit.text;
-        box.note = hit.note || '';
-        if (box.status === 'pending') box.status = 'draft';
-        autoFitBoxFont(box, page.width || state.rawImg?.naturalWidth || 0, page.height || state.rawImg?.naturalHeight || 0);
-      }
+      if (translatedIds.has(box.id)) autoFitBoxFont(box, imgW, imgH, { fontSizeCap: state.settings.typesetFontSizeCap || 40 });
     }
+
     if (page.id === state.pageId) {
       history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'AI 初翻' });
       renderBoxList(els);
@@ -681,7 +783,7 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
     }
     await saveProjectNow({ silent: true });
     renderPageList(els);
-    setStatus(`初翻完成，已更新 ${(res.translations || []).length} 条台词并自动适配字号`);
+    setStatus(`初翻完成，已更新 ${updated} 条台词并自动适配字号`);
     return true;
   } catch (err) {
     showToast(`初翻失败: ${err.message}`, 'error');
@@ -694,63 +796,135 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
 }
 
 async function runPagePipeline(page = currentPage()) {
-  if (!page) return false;
-  const st = stageStatus(page);
-  if (!st.detect.done) {
-    if (!(await runDetectStage(page, { askOverwrite: false }))) return false;
+  if (!page) return { ok: false, error: '没有可处理的页面' };
+  const project = state.project;
+  try {
+    const result = await processPage({
+      projectId: project.id,
+      project,
+      page,
+      settings: state.settings,
+      rawImg: state.rawImg,
+      prevContext: collectPrevPagesContext(page),
+      glossary: project.glossary || [],
+      workContext: els.workContextInput.value.trim(),
+      projectName: project.name || '',
+      stylePrompt: els.stylePromptInput.value || '',
+      onStage: (stage) => {
+        busyStage = stage;
+        renderPipeline();
+        setStatus(`处理中：${STAGE_LABELS[stage] || stage}...`);
+      },
+      shouldStop: () => stateBatch.stop,
+    });
+
+    // 初翻后只对本次翻到的框适配字号，避免覆盖用户手工调过的样式
+    const translatedIds = new Set(((result.outputs?.translate?.res?.translations) || []).map((t) => t.id));
+    const imgW = page.width || state.rawImg?.naturalWidth || 0;
+    const imgH = page.height || state.rawImg?.naturalHeight || 0;
+    for (const box of page.boxes) {
+      if (translatedIds.has(box.id)) autoFitBoxFont(box, imgW, imgH, { fontSizeCap: state.settings.typesetFontSizeCap || 40 });
+    }
+
+    await saveProjectNow({ silent: true });
+    renderBoxList(els);
+    renderPageList(els);
+    renderPipeline();
+    pushRecent(`处理 ${page.originalFilename}`, true, result.steps.map((x) => x.stage).join(' → '));
+    setStatus(`本页处理完成（${result.steps.length ? result.steps.map((x) => STAGE_LABELS[x.stage] || x.stage).join(' → ') : '无需处理'}）`);
+    return { ok: true, result };
+  } catch (err) {
+    if (stateBatch.stop) {
+      // 用户主动停止不算失败
+      setStatus(`已停止：${page.originalFilename}`);
+      return { ok: false, error: '已停止', stopped: true };
+    }
+    pushRecent(`处理 ${page.originalFilename}`, false, err.message);
+    showToast(`处理失败: ${err.message}`, 'error');
+    setStatus(`处理失败: ${err.message}`);
+    return { ok: false, error: err.message };
+  } finally {
+    busyStage = null;
+    renderPipeline();
   }
-  if (!stageStatus(page).ocr.done) {
-    if (!(await runOcrStage(page))) return false;
-  }
-  if (!stageStatus(page).inpaint.done) {
-    if (!(await runInpaintStage(page))) return false;
-  }
-  if (!stageStatus(page).translate.done) {
-    if (!(await runTranslateStage(page))) return false;
-  }
-  return true;
 }
 
 async function runBatchAllPages() {
   const pages = state.project?.pages || [];
-  if (!pages.length || runningBatch) return;
-  const pendingPages = pages.filter((p) => STAGE_KEYS.some((k) => !stageStatus(p)[k].done));
-  if (!pendingPages.length) {
+  if (!pages.length || job.running) return;
+  const pending = pages.filter((p) => !isPageComplete(p, state.project));
+  if (!pending.length) {
     showToast('全部页面均已处理完成', 'success');
     return;
   }
-  runningBatch = true;
+
+  await saveProjectNow({ silent: true }).catch(() => {});
+  stateBatch.stop = false;
+  job.running = true;
+  job.stopped = false;
+  job.kind = 'batch';
+  job.total = pending.length;
+  job.current = 0;
+  job.label = '';
+  job.failures = [];
+  renderJobBar();
   renderPipeline();
+
   let doneCount = 0;
   try {
-    for (let i = 0; i < pendingPages.length; i++) {
-      const p = pendingPages[i];
-      await selectPage(p.id);
-      showToast(`批量处理 (${i + 1}/${pendingPages.length})：${p.originalFilename}`, 'info', 2200);
-      const ok = await runPagePipeline(p);
-      if (!ok) {
-        showToast(`批量处理在 ${p.originalFilename} 暂停`, 'error');
-        break;
-      }
-      doneCount++;
+    for (let i = 0; i < pending.length; i++) {
+      if (stateBatch.stop) { job.stopped = true; break; }
+      const p = pending[i];
+      job.current = i + 1;
+      job.label = p.originalFilename;
+      renderJobBar();
+      await selectPage(p.id, { skipFlush: true });
+      const r = await runPagePipeline(p);
+      if (r.ok) doneCount++;
+      else if (!r.stopped) job.failures.push({ pageId: p.id, filename: p.originalFilename, error: r.error || '未知错误' });
+      renderJobBar();
     }
-    if (doneCount > 0) showToast(`批量处理完成 ${doneCount}/${pendingPages.length} 页`, 'success');
   } finally {
-    runningBatch = false;
+    job.running = false;
+    renderJobBar();
     renderPipeline();
   }
+
+  const failCount = job.failures.length;
+  if (job.stopped) {
+    showToast(`批量已停止：完成 ${doneCount}/${pending.length}${failCount ? `，失败 ${failCount}` : ''}`, 'info', 5000);
+  } else if (failCount) {
+    showToast(`批量结束：完成 ${doneCount}/${pending.length}，失败 ${failCount}（任务栏可查看失败页）`, 'error', 6000);
+  } else {
+    showToast(`批量处理完成 ${doneCount}/${pending.length} 页`, 'success');
+  }
+  setStatus(`批量处理${job.stopped ? '已停止' : '结束'}：完成 ${doneCount}/${pending.length}${failCount ? `，失败 ${failCount}` : ''}`);
 }
 
 async function exportAllPagesZip() {
   const pages = state.project?.pages || [];
   if (!pages.length) return showToast('工程里还没有页面', 'error');
   await saveProjectNow({ silent: true });
-  setStatus(`正在打包导出全部 ${pages.length} 页...`);
-  const entries = [];
   const savedPageId = state.pageId;
+  const entries = [];
+
+  job.running = true;
+  job.stopped = false;
+  job.kind = 'export';
+  job.total = pages.length;
+  job.current = 0;
+  job.label = '';
+  job.failures = [];
+  renderJobBar();
+  renderPipeline();
+
   try {
     for (let i = 0; i < pages.length; i++) {
       const p = pages[i];
+      job.current = i + 1;
+      job.label = p.originalFilename;
+      renderJobBar();
+      setStatus(`正在打包导出 ${i + 1}/${pages.length}：${p.originalFilename}`);
       if (p.id !== state.pageId) {
         await selectPage(p.id, { skipFlush: true });
       }
@@ -766,9 +940,17 @@ async function exportAllPagesZip() {
     a.download = `${(state.project.name || 'manga').replace(/[\\/:*?"<>|]/g, '_')}_translated.zip`;
     a.click();
     URL.revokeObjectURL(url);
+    pushRecent(`导出 ${entries.length} 页 ZIP`, true);
     showToast(`已导出 ${entries.length} 页成品 ZIP`, 'success');
     setStatus(`批量导出完成：${entries.length} 页`);
+  } catch (err) {
+    pushRecent('导出 ZIP', false, err.message);
+    showToast(`批量导出失败: ${err.message}`, 'error');
+    setStatus(`批量导出失败: ${err.message}`);
   } finally {
+    job.running = false;
+    renderJobBar();
+    renderPipeline();
     if (savedPageId && savedPageId !== state.pageId) {
       await selectPage(savedPageId, { skipFlush: true });
     }
@@ -996,7 +1178,46 @@ function bindEvents() {
   els.collageOcrBtn.addEventListener('click', () => runOcrStage());
   els.inpaintWorkerBtn.addEventListener('click', () => runInpaintStage());
   els.translatePageBtn.addEventListener('click', () => runTranslateStage());
-  els.runAllBtn.addEventListener('click', () => runPagePipeline());
+  els.runAllBtn.addEventListener('click', () => {
+    if (job.running && job.kind === 'batch') {
+      stateBatch.stop = true;
+      job.stopped = true;
+      renderJobBar();
+      showToast('将在当前页处理完成后停止批量', 'info');
+      return;
+    }
+    if (job.running) return;
+    runPagePipeline();
+  });
+  els.jobStopBtn?.addEventListener('click', () => {
+    stateBatch.stop = true;
+    job.stopped = true;
+    renderJobBar();
+    showToast('将在当前页处理完成后停止批量', 'info');
+  });
+  els.jobReviewBtn?.addEventListener('click', showFailureList);
+  els.jobCloseBtn?.addEventListener('click', () => {
+    if (job.running) return;
+    job.failures = [];
+    job.stopped = false;
+    renderJobBar();
+  });
+  els.failuresList?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-fail-page]');
+    if (!btn) return;
+    els.failuresDialog.close();
+    await selectPage(btn.dataset.failPage, { skipFlush: true });
+  });
+  els.overviewBtn?.addEventListener('click', openOverview);
+  els.emptyOverviewBtn?.addEventListener('click', openOverview);
+  els.closeOverviewBtn?.addEventListener('click', () => els.overviewDialog.close());
+  els.ovPages?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-ov-page]');
+    if (!btn) return;
+    els.overviewDialog.close();
+    await selectPage(btn.dataset.ovPage, { skipFlush: true });
+  });
+  document.getElementById('closeFailuresBtn')?.addEventListener('click', () => els.failuresDialog.close());
   els.runBatchAllBtn.addEventListener('click', () => {
     document.getElementById('batchPop').open = false;
     runBatchAllPages();
@@ -1171,7 +1392,7 @@ function bindEvents() {
     const page = currentPage();
     if (!page || !state.rawImg) return;
     const beforeBoxes = cloneBoxes(page.boxes);
-    for (const box of page.boxes) autoFitBoxFont(box, state.rawImg.naturalWidth, state.rawImg.naturalHeight);
+    for (const box of page.boxes) autoFitBoxFont(box, state.rawImg.naturalWidth, state.rawImg.naturalHeight, { fontSizeCap: state.settings.typesetFontSizeCap || 40 });
     history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: '适配字号' });
     renderBoxList(els);
     syncTypesetInspector(els);
@@ -1450,14 +1671,45 @@ function bindEvents() {
     els.workerStatusBox.textContent = '已填入本机/USB 地址，点击「测试连接并测速」验证。';
   });
   els.testWorkerBtn.addEventListener('click', async () => {
-    state.settings.workerUrl = els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765';
-    state.settings.workerToken = els.workerTokenInput.value.trim();
-    state.settings.inpaintWorkerUrl = els.inpaintWorkerUrlInput.value.trim();
-    els.workerStatusBox.textContent = '正在检测视觉节点...';
-    await refreshWorkerHealth(false);
+    // 只测试当前输入，不覆盖已保存设置；否则用户关掉弹窗后刷新会「莫名其妙」丢失/生效
+    const workerUrl = els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765';
+    const workerToken = els.workerTokenInput.value.trim();
+    els.workerStatusBox.textContent = '正在检测视觉节点（仅测试，不保存）...';
+    const info = await refreshWorkerHealth(false, { workerUrl, workerToken });
+    if (info) {
+      els.workerStatusBox.textContent += ' ｜ 测试结果仅在当前会话显示，点「保存设置」才会持久化。';
+    }
   });
 
-  els.settingsBtn.addEventListener('click', () => els.settingsDialog.showModal());
+  const openSettings = () => {
+    els.apiKeyInput.value = state.settings.apiKey || '';
+    els.baseUrlInput.value = state.settings.baseUrl || 'https://api.deepseek.com';
+    els.chatModelInput.value = state.settings.chatModel || 'deepseek-chat';
+    els.workerUrlInput.value = state.settings.workerUrl || 'http://127.0.0.1:8765';
+    els.inpaintWorkerUrlInput.value = state.settings.inpaintWorkerUrl || '';
+    els.workerTokenInput.value = state.settings.workerToken || '';
+    els.defaultFontFamilyInput.value = normalizeFontFamily(state.settings.typesetFontFamily);
+    els.defaultFontSizeCapInput.value = String(state.settings.typesetFontSizeCap || 40);
+    els.settingsDialog.showModal();
+  };
+  els.settingsBtn.addEventListener('click', openSettings);
+
+  // Tabs 键盘导航（←/→/Home/End）
+  const tabNav = document.querySelector('.tabs');
+  tabNav?.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const tabs = [...tabNav.querySelectorAll('.tab-btn')];
+    const i = tabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const next = e.key === 'ArrowLeft'
+      ? (i - 1 + tabs.length) % tabs.length
+      : e.key === 'ArrowRight'
+        ? (i + 1) % tabs.length
+        : e.key === 'Home' ? 0 : tabs.length - 1;
+    tabs[next].focus();
+    switchTab(tabs[next].dataset.tab);
+  });
   els.closeSettingsBtn.addEventListener('click', () => els.settingsDialog.close());
   els.fetchModelsBtn.addEventListener('click', async () => {
     const baseUrl = els.baseUrlInput.value.trim() || 'https://api.deepseek.com';
@@ -1502,6 +1754,8 @@ function bindEvents() {
       workerUrl: els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765',
       inpaintWorkerUrl: els.inpaintWorkerUrlInput.value.trim(),
       workerToken: els.workerTokenInput.value.trim(),
+      typesetFontFamily: normalizeFontFamily(els.defaultFontFamilyInput.value),
+      typesetFontSizeCap: Math.min(96, Math.max(18, Number(els.defaultFontSizeCapInput.value) || 40)),
     };
     saveSettingsToStorage(state.settings);
     els.settingsDialog.close();
@@ -1657,6 +1911,19 @@ async function init() {
     : '服务端未配置 .env 密钥，请在此填入 DeepSeek API Key。';
 
   bindEvents();
+  window.OT = {
+    version: '0.3.0-review',
+    commands: { detect: detectPage, ocr: ocrPage, repair: inpaintPage, translate: translatePage, processPage },
+    run: (name, params = {}) => runCommand(name, {
+      settings: state.settings,
+      projectId: state.project?.id,
+      project: state.project,
+      page: params.page || currentPage(),
+      ...params,
+    }),
+    state,
+  };
+  renderJobBar();
   await Promise.all([refreshProjects(), refreshWorkerHealth(true)]);
   if (!health.hasEnvKey && !state.settings.apiKey) els.settingsDialog.showModal();
 }

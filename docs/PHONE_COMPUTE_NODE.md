@@ -12,12 +12,12 @@ PC 浏览器（Canvas 画布 / 手动涂抹 / 排版 / 工程状态）
              +--> 局域网 Wi-Fi: http://<手机IP>:8765  (bash worker/start-lan.sh)
              +--> USB 有线转发: http://127.0.0.1:8765 (adb forward tcp:8765 tcp:8765)
              v
- 手机 Termux Python Worker（骁龙 7+ Gen 3 ARM64 CPU）
+ 手机 Termux Python Worker（骁龙 7s Gen 3（SM7635）ARM64 CPU）
 ```
 
 PC 始终是工程原图、图层和撤销历史的唯一数据源；手机只作为无头视觉协处理器，接收原图或裁剪块，返回气泡框/掩码/修补块。
 
-## 任务分流建议（3 代 i5 PC vs 骁龙 7+ Gen 3 手机）
+## 任务分流建议（3 代 i5 PC vs 骁龙 7s Gen 3 手机）
 
 | 任务 | 建议位置 | 说明 |
 |---|---|---|

@@ -1,6 +1,6 @@
 # 手机 Termux 视觉算力节点部署指南
 
-将 `comic-text-detector`（气泡切框 + 像素级文字掩码）和局部 `LaMa` 背景修补放到骁龙 7+ Gen 3 手机上运行，为低配置 PC（如 3 代 i5）分担视觉推理算力。
+将 `comic-text-detector`（气泡切框 + 像素级文字掩码）和局部 `LaMa` 背景修补放到骁龙 7s Gen 3 手机上运行，为低配置 PC（如 3 代 i5）分担视觉推理算力。
 
 > **硬件说明：** 当前 `server.py` 明确使用 ONNX Runtime `CPUExecutionProvider`，不会自动调用 Qualcomm Hexagon NPU。先把手机作为 ARM64 CPU 节点测速；QNN/NPU 加速需要单独编译运行时与 SDK，后续再单独评估。
 
