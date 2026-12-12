@@ -10,3 +10,7 @@ worker/__pycache__/
 .DS_Store
 Thumbs.db
 worker/.venv/
+
+# 本地服务日志（worker / web 重定向输出，排障用，不入库）
+temp/
+

@@ -33,3 +33,34 @@ PC 始终是工程原图、图层和撤销历史的唯一数据源；手机只�
 ## 实测方法
 
 每次切框或修图后，前端 Toast 会同时给出「纯推理耗时」与「含局域网传输总耗时」。用同一张漫画页分别测试 PC 与手机，若手机端「含传输总耗时」显著低于 PC，即保留手机主算；若大图 LaMa 受 Wi-Fi 传输拖累，可将修图节点独立切回本地。
+
+## 算力调度层（2026-12-12 夜落地）
+
+浏览器仍然传「主节点地址」，但服务端多了一层调度（`src/worker/scheduler.js`），四件事以前没有：
+
+1. **排队**：每个节点一条串行通道（Worker 本身单模型串行推理），队列上限 4；满了直接回 429，前端不用干等 90–180s。
+2. **故障转移**：主节点连不上 / 超时 / 5xx → 自动换下一个候选（其他手机节点 → 本机 PC worker），失败节点冷却 30s。返回体带 `failover[]`，写明「哪个节点、什么错误、什么时候切的」。
+3. **自适应选路**：没有显式主节点时按实测 p50/EWMA 排序（`data/worker-stats.json`）；显式设的主节点永远排第一，只有失败才往下走。
+4. **实测落盘**：每次推理写 `projects/<工程>/metrics.jsonl`（任务 / 节点 / 是否成功 / 排队 ms / 推理 ms / 图片字节），节点卡与 `/api/worker/plan` 读同一份数据。
+
+接口：`GET /api/worker/plan?task=detect|inpaint&prefer=URL`（仅本机）、`GET /api/worker/stats`；`POST /api/worker/detect|inpaint` 与逐泡 OCR 用的 `/crops` 都走这层。
+
+界面：切框/修图完成时状态栏追加「算在 手机节点 X / PC 本机 · 排队 Nms · 已从 Y 自动切换」；手机节点卡显示实测 p50（切框 / 修图）。
+
+### CTD 分块（大页才开）
+
+`OT_DETECT_TILE=auto` 默认：只有长边 >2048 的页面才按 2×2 分块（每块内缩放 0.68，等同 1500px 常规页），常规 1000–1700px 页仍走原来的整页单次推理——实测 1500px 页分块会把跨接缝的气泡拆成两个半框，且耗时 +67%。`/detect` 支持 `tileMode`（`0` 关、`auto` 默认、数字 = 最多几块）单次覆盖，返回 `tiles` 字段（`1x1` / `2x2`）便于排查。
+
+### OCR 裁泡的路由约束（2026-12-12 夜）
+
+逐泡 OCR 走 `POST /api/ocr-bubbles`：服务端先用 worker 的 `/crops` 把每个气泡裁成小图，再逐张送 DeepSeek。**这一步现在不进调度层**——crops 默认钉死 PC 本机 worker（`WORKER_URL` 可覆盖），detect / inpaint 照旧按本节规则选路；只有环境变量 `OT_CROPS_ROUTE=auto` 才恢复「客户端主节点优先 + 自适应排序」的旧行为，专供排查，不建议常开。
+
+为什么不建议让手机节点跑 `/crops`：
+
+1. **没在真机校准**：手机 0.3.0 的 `/crops` 是 Kotlin 重写（拆泡 + 白边 + 锐化），pad 比例、缩放、锐化强度都没跟 PC 的 Python 实现逐像素对齐。crops 是 OCR 的**唯一输入**，裁切边界差几像素，模型读到的就是另一张图——换节点等于换输入，精度在两个节点之间没法直接比。
+2. **手机并不更快**：同一页（`page-05.webp`，1000×1500，195664 bytes）实测 crops 手机 987 / 346ms、PC 187ms（`data/worker-stats.json` 的 p50）。裁图是内存裁剪 + PNG 编码，本来就是 PC 的强项。
+3. **传输更亏**：crops 要把整页原图（此页 95KB 起）发到手机、再拉回多张 PNG，局域网往返吃掉选路省下的那点时间。
+
+观察口径：`/api/ocr-bubbles` 响应带 `cropsRoute`（`pc` / `auto`）；改完看 `projects/<工程>/metrics.jsonl` 里 `task:"crops"` 行的 `node.kind` 是否始终为 `pc`，`data/worker-stats.json` 里手机节点的 `crops` 计数不再增长即生效。
+
+待验证：手机 `/crops` 与 PC `/crops` 输出的逐框像素对照（尺寸 / pad / 锐化），以及换回 PC 后 OCR 精度回升的页面级 A/B——两项都还没做，别当结论引用。
