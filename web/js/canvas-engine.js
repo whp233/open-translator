@@ -656,6 +656,7 @@ export function initCanvasEngine(dom, callbacks) {
         status: 'pending',
         preset: 'dialogue',
         writingMode: 'vertical',
+        fontFamily: state.settings?.typesetFontFamily || 'sans',
         fontSize: 22,
         strokeWidth: 3,
         rotation: 0,

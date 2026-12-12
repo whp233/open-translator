@@ -3,7 +3,30 @@ export const FONT_FAMILIES = {
   serif: '"SimSun", "Songti SC", "Noto Serif CJK SC", serif',
   heavy: '"Microsoft YaHei", "Heiti SC", "PingFang SC", sans-serif',
   round: '"YouYuan", "STYuanti", "PingFang SC", "Microsoft YaHei", sans-serif',
+  kaiti: '"KaiTi", "STKaiti", "Kaiti SC", "PingFang SC", serif',
+  fangsong: '"FangSong", "STFangsong", "FangSong_GB2312", "SimSun", serif',
+  mincho: '"Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif',
+  gothic: '"Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
 };
+
+export const FONT_FAMILY_OPTIONS = [
+  { value: 'sans', label: '标准黑体（对话推荐）' },
+  { value: 'gothic', label: '思源黑体 / Noto Sans' },
+  { value: 'heavy', label: '粗黑体（爆发 / 强调）' },
+  { value: 'round', label: '圆体 / 柔和' },
+  { value: 'serif', label: '标准宋体（独白推荐）' },
+  { value: 'mincho', label: '明朝 / 思源宋体' },
+  { value: 'kaiti', label: '楷体（手写 / 古风）' },
+  { value: 'fangsong', label: '仿宋（公文 / 旁白）' },
+];
+
+export function isValidFontFamily(key) {
+  return Object.prototype.hasOwnProperty.call(FONT_FAMILIES, key);
+}
+
+export function normalizeFontFamily(key, fallback = 'sans') {
+  return isValidFontFamily(key) ? key : fallback;
+}
 
 export const PRESETS = {
   dialogue: { fontFamily: 'sans', weight: '600', fillColor: '#111111', strokeColor: '#ffffff', strokeWidth: 3, lineHeight: 1.2 },
@@ -12,9 +35,9 @@ export const PRESETS = {
   sfx: { fontFamily: 'heavy', weight: '900', fillColor: '#111111', strokeColor: '#ffffff', strokeWidth: 6, lineHeight: 1.15 },
 };
 
-export function resolveBoxStyle(box) {
+export function resolveBoxStyle(box, defaults = null) {
   const p = PRESETS[box?.preset] || PRESETS.dialogue;
-  const familyKey = box?.fontFamily || p.fontFamily || 'sans';
+  const familyKey = normalizeFontFamily(box?.fontFamily || defaults?.fontFamily || p.fontFamily || 'sans');
   return {
     fontKey: familyKey,
     fontCss: FONT_FAMILIES[familyKey] || FONT_FAMILIES.sans,
@@ -184,12 +207,13 @@ function fitsInsideBox(box, fontSize, bw, bh) {
   return lines.length * lineStep <= usableH;
 }
 
-export function autoFitBoxFont(box, imgW, imgH) {
+export function autoFitBoxFont(box, imgW, imgH, options = {}) {
   const txt = (box.translatedText || '').trim();
   if (!txt || !imgW || !imgH) return;
   const bw = box.w * imgW;
   const bh = box.h * imgH;
-  const presetCap = (box.preset === 'shout' || box.preset === 'sfx') ? 36 : 26;
+  const capSetting = Number(options.fontSizeCap);
+  const presetCap = (box.preset === 'shout' || box.preset === 'sfx') ? 52 : (Number.isFinite(capSetting) && capSetting > 0 ? capSetting : 40);
   const maxTry = Math.min(presetCap, Math.max(16, Math.round(Math.min(bw, bh) * 0.4)));
   let chosen = 12;
   for (let fs = maxTry; fs >= 12; fs--) {

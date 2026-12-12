@@ -267,9 +267,13 @@
             <label class="prop-field full">字体
               <select id="tsFontFamily">
                 <option value="sans">标准黑体（对话推荐）</option>
-                <option value="serif">标准宋体（独白推荐）</option>
+                <option value="gothic">思源黑体 / Noto Sans</option>
                 <option value="heavy">粗黑体（爆发 / 强调）</option>
                 <option value="round">圆体 / 柔和</option>
+                <option value="serif">标准宋体（独白推荐）</option>
+                <option value="mincho">明朝 / 思源宋体</option>
+                <option value="kaiti">楷体（手写 / 古风）</option>
+                <option value="fangsong">仿宋（公文 / 旁白）</option>
               </select>
             </label>
             <label class="prop-field full">字号 (px)
@@ -395,6 +399,23 @@
       </section>
 
       <details><summary style="cursor:pointer;font-size:12px;color:var(--muted)">最近一次 OCR 原始输出</summary><pre id="rawOcrOutput" class="raw-pre">（尚未执行 OCR）</pre></details>
+
+      <h3>默认排版字体（汉化嵌字）</h3>
+      <label class="field">新建气泡与未指定字体的气泡默认字体
+        <select id="defaultFontFamilyInput">
+          <option value="sans">标准黑体（对话推荐）</option>
+          <option value="gothic">思源黑体 / Noto Sans</option>
+          <option value="heavy">粗黑体（爆发 / 强调）</option>
+          <option value="round">圆体 / 柔和</option>
+          <option value="serif">标准宋体（独白推荐）</option>
+          <option value="mincho">明朝 / 思源宋体</option>
+          <option value="kaiti">楷体（手写 / 古风）</option>
+          <option value="fangsong">仿宋（公文 / 旁白）</option>
+        </select>
+      </label>
+      <label class="field">初翻自动字号上限（px，越大字越大；点「适配字号」同样生效）
+        <input id="defaultFontSizeCapInput" type="number" min="18" max="96" step="2" value="40" />
+      </label>
 
       <div class="dlg-row end"><button id="saveSettingsBtn" class="primary">保存设置</button></div>
     </div>

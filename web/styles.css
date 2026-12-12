@@ -1,3 +1,26 @@
+@font-face {
+  /* OpenCode 同款：Inter 可变字体（wght 100-900）+ OpenMono，文件自托管于 web/fonts/ */
+  font-family: "Inter";
+  src: url("/fonts/inter-latin.woff2") format("woff2-variations"), url("/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "OpenMono";
+  src: url("/fonts/openmono-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "OpenMono";
+  src: url("/fonts/openmono-bold.woff2") format("woff2");
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   /* Synchronized with web/tokens.json (Ink & Paper Studio) */
   --bg: #0d0f13;
@@ -19,8 +42,8 @@
   --s-proof: #2eb872;
   --s-ask: #ef5a5a;
 
-  --font-sans: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  --font-sans: "Inter", "OC Arabic", "OC Thai", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "OpenMono", "JetBrains Mono", "OC Arabic", "OC Thai", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   --r-sm: 5px;
   --r-md: 8px;

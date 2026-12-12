@@ -9,7 +9,7 @@ import {
 } from './js/commands.js';
 import { api, escapeHtml, loadImage, readFileAsDataUrl } from './js/api.js';
 import { hydrateIcons } from './js/icons.js';
-import { PRESETS, autoFitBoxFont } from './js/typeset.js';
+import { PRESETS, autoFitBoxFont, FONT_FAMILY_OPTIONS, normalizeFontFamily } from './js/typeset.js';
 import { buildBubbleCollage } from './js/collage.js';
 import { buildZipBlob, canvasToPngBytes } from './js/zip.js';
 import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine.js';
@@ -150,6 +150,8 @@ const els = {
   ovRecent: document.getElementById('ovRecent'),
 
   settingsDialog: document.getElementById('settingsDialog'),
+  defaultFontFamilyInput: document.getElementById('defaultFontFamilyInput'),
+  defaultFontSizeCapInput: document.getElementById('defaultFontSizeCapInput'),
   closeSettingsBtn: document.getElementById('closeSettingsBtn'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
   apiKeyInput: document.getElementById('apiKeyInput'),
@@ -770,7 +772,7 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
     const imgW = page.width || state.rawImg?.naturalWidth || 0;
     const imgH = page.height || state.rawImg?.naturalHeight || 0;
     for (const box of page.boxes) {
-      if (translatedIds.has(box.id)) autoFitBoxFont(box, imgW, imgH);
+      if (translatedIds.has(box.id)) autoFitBoxFont(box, imgW, imgH, { fontSizeCap: state.settings.typesetFontSizeCap || 40 });
     }
 
     if (page.id === state.pageId) {
@@ -821,7 +823,7 @@ async function runPagePipeline(page = currentPage()) {
     const imgW = page.width || state.rawImg?.naturalWidth || 0;
     const imgH = page.height || state.rawImg?.naturalHeight || 0;
     for (const box of page.boxes) {
-      if (translatedIds.has(box.id)) autoFitBoxFont(box, imgW, imgH);
+      if (translatedIds.has(box.id)) autoFitBoxFont(box, imgW, imgH, { fontSizeCap: state.settings.typesetFontSizeCap || 40 });
     }
 
     await saveProjectNow({ silent: true });
@@ -1390,7 +1392,7 @@ function bindEvents() {
     const page = currentPage();
     if (!page || !state.rawImg) return;
     const beforeBoxes = cloneBoxes(page.boxes);
-    for (const box of page.boxes) autoFitBoxFont(box, state.rawImg.naturalWidth, state.rawImg.naturalHeight);
+    for (const box of page.boxes) autoFitBoxFont(box, state.rawImg.naturalWidth, state.rawImg.naturalHeight, { fontSizeCap: state.settings.typesetFontSizeCap || 40 });
     history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: '适配字号' });
     renderBoxList(els);
     syncTypesetInspector(els);
@@ -1686,6 +1688,8 @@ function bindEvents() {
     els.workerUrlInput.value = state.settings.workerUrl || 'http://127.0.0.1:8765';
     els.inpaintWorkerUrlInput.value = state.settings.inpaintWorkerUrl || '';
     els.workerTokenInput.value = state.settings.workerToken || '';
+    els.defaultFontFamilyInput.value = normalizeFontFamily(state.settings.typesetFontFamily);
+    els.defaultFontSizeCapInput.value = String(state.settings.typesetFontSizeCap || 40);
     els.settingsDialog.showModal();
   };
   els.settingsBtn.addEventListener('click', openSettings);
@@ -1750,6 +1754,8 @@ function bindEvents() {
       workerUrl: els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765',
       inpaintWorkerUrl: els.inpaintWorkerUrlInput.value.trim(),
       workerToken: els.workerTokenInput.value.trim(),
+      typesetFontFamily: normalizeFontFamily(els.defaultFontFamilyInput.value),
+      typesetFontSizeCap: Math.min(96, Math.max(18, Number(els.defaultFontSizeCapInput.value) || 40)),
     };
     saveSettingsToStorage(state.settings);
     els.settingsDialog.close();

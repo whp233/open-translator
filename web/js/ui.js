@@ -1,6 +1,6 @@
 import { escapeHtml } from './api.js';
 import { state, currentPage, currentBox, stageStatus, STAGE_KEYS } from './state.js';
-import { resolveBoxStyle } from './typeset.js';
+import { resolveBoxStyle, normalizeFontFamily } from './typeset.js';
 
 export function showToast(msg, tone = 'info', durationMs = 3200) {
   const stack = document.getElementById('toastStack');
@@ -166,7 +166,7 @@ export function syncTypesetInspector(els) {
   els.typesetEmpty.classList.add('hidden');
   els.typesetForm.classList.remove('hidden');
 
-  const st = resolveBoxStyle(box);
+  const st = resolveBoxStyle(box, { fontFamily: normalizeFontFamily(state.settings?.typesetFontFamily) });
   els.tsBoxTitle.textContent = `#${box.order}`;
   els.tsPresetGrid.querySelectorAll('[data-preset]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.preset === (box.preset || 'dialogue'));

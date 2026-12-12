@@ -24,6 +24,8 @@ export function loadSettings() {
     detectConf: 0.38,
     detectDilate: 3,
     detectDenoise: false,
+    typesetFontFamily: 'sans',
+    typesetFontSizeCap: 40,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || localStorage.getItem('open_translator_settings_v2') || '{}');
