@@ -1502,3 +1502,16 @@ button.logo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   .rail { scrollbar-width: none; }
   .rail::-webkit-scrollbar { display: none; }
 }
+
+/* ===== 定向批量：按页勾选 ===== */
+.batch-select-dlg { width: min(640px, 92vw); }
+.batch-select-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.batch-select-count { margin-left: auto; font-size: 12px; color: var(--text-dim, #8b93a7); }
+.batch-page-list { list-style: none; margin: 0; padding: 0; max-height: min(54vh, 440px); overflow: auto; border: 1px solid var(--border, #2a2f3a); border-radius: 10px; }
+.batch-page-list li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--border, #2a2f3a); cursor: pointer; user-select: none; }
+.batch-page-list li:last-child { border-bottom: 0; }
+.batch-page-list li:hover { background: var(--accent-soft, rgba(91,108,255,.12)); }
+.batch-page-list li.is-done .bp-name { opacity: .62; }
+.batch-page-list input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent, #5b6cff); }
+.batch-page-list .bp-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.batch-page-list .bp-meta { font-size: 11px; color: var(--text-dim, #8b93a7); }

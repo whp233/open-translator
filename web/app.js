@@ -3,6 +3,7 @@ import {
   saveSettingsToStorage, loadTheme, applyTheme, history, cloneBoxes, isSfxKept,
 } from './js/state.js';
 import { isPageComplete, projectProgress, STAGE_LABELS } from './js/progress.js';
+import { defaultBatchSelection, selectRange, summarizeSelection } from './js/batch-select.js';
 import {
   detectPage, ocrPage, inpaintPage, translatePage, processPage,
   runCommand,
@@ -134,6 +135,11 @@ const els = {
   jobCloseBtn: document.getElementById('jobCloseBtn'),
   failuresDialog: document.getElementById('failuresDialog'),
   failuresList: document.getElementById('failuresList'),
+
+  batchSelectDialog: document.getElementById('batchSelectDialog'),
+  batchPageList: document.getElementById('batchPageList'),
+  batchSelectCount: document.getElementById('batchSelectCount'),
+  batchSelectStartBtn: document.getElementById('batchSelectStartBtn'),
 
   overviewBtn: document.getElementById('overviewBtn'),
   overviewDialog: document.getElementById('overviewDialog'),
@@ -294,6 +300,28 @@ function openOverview() {
 function setStatus(msg) {
   els.statusText.textContent = msg;
   els.statusText.dataset.tone = /失败|错误|不可用/.test(msg) ? 'error' : '';
+}
+
+// 算力调度结果：后端会回报「这一次是谁算的、排了多久、有没有换节点」。
+// 不把这段信息藏起来——用户要能一眼看出手机节点到底有没有吃到活。
+function servedSuffix(res) {
+  const s = res && res.servedBy;
+  if (!s) return '';
+  const kindText = s.kind === 'phone' ? '手机节点 ' : s.kind === 'pc' ? 'PC 本机 ' : '';
+  const name = s.label && s.label !== s.url ? s.label : s.url;
+  const queue = Number(res.queueMs) > 0 ? `，排队 ${res.queueMs}ms` : '';
+  const moved = Array.isArray(res.failover) && res.failover.length
+    ? `，已从 ${res.failover.map((x) => x.label || x.url).join('、')} 自动切换`
+    : '';
+  return ` ｜ 算在 ${kindText}${name}${queue}${moved}`;
+}
+
+function notifyFailover(res) {
+  if (!Array.isArray(res?.failover) || !res.failover.length) return;
+  const to = res.servedBy?.label || res.servedBy?.url || '备用节点';
+  const first = res.failover[0] || {};
+  const why = first.error ? `（${String(first.error).slice(0, 70)}）` : '';
+  showToast(`主节点没跑通${why}，已自动切到 ${to} 完成`, 'info', 5000);
 }
 
 function setSaveState(s) {
@@ -614,7 +642,8 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
     renderPageList(els);
     if (!preserved) {
       const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
-      setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡`);
+      notifyFailover(res);
+      setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡${servedSuffix(res)}`);
     }
     return true;
   } catch (err) {
@@ -725,7 +754,8 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
     renderPageList(els);
     const s = res.stats || {};
     const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
-    setStatus(`修图完成 (推理 ${s.elapsedMs || 0}ms${rttText})：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
+    notifyFailover(res);
+    setStatus(`修图完成 (推理 ${s.elapsedMs || 0}ms${rttText})：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}${servedSuffix(res)}`);
     return true;
   } catch (err) {
     showToast(`修图失败: ${err.message}`, 'error');
@@ -787,6 +817,12 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
     }
     await saveProjectNow({ silent: true });
     renderPageList(els);
+    // 模型拒绝时不再把「无法提供翻译」写进气泡：这里如实告诉用户，并给出可操作的重试建议
+    if (res.refusal && res.refusal.count > 0) {
+      showToast(`模型拒绝了 ${res.refusal.count} 条（已置空并写备注）。重试一次通常能过；持续拒绝可清空「作品背景」再试。`, 'error', 7000);
+      setStatus(`初翻完成，但 ${res.refusal.count} 条被模型拒绝（已置空）：可重试或清空作品背景`);
+      return true;
+    }
     setStatus(`初翻完成，已更新 ${updated} 条台词并自动适配字号`);
     return true;
   } catch (err) {
@@ -853,12 +889,20 @@ async function runPagePipeline(page = currentPage()) {
   }
 }
 
-async function runBatchAllPages() {
+/**
+ * 批量处理。
+ * @param {Array|null} pagesOverride 传入则只处理这些页（定向批量）；不传 = 原行为（全部未完成页）。
+ */
+async function runBatchAllPages(pagesOverride = null) {
   const pages = state.project?.pages || [];
   if (!pages.length || job.running) return;
-  const pending = pages.filter((p) => !isPageComplete(p, state.project));
+  const explicit = Array.isArray(pagesOverride) && pagesOverride.length > 0;
+  const pool = explicit ? pagesOverride : pages;
+  // 定向模式尊重用户勾选（哪怕已完成也跑一遍，交给 runPagePipeline 自行跳过已完成阶段）；
+  // 全量模式保持“只挑未完成页”的老行为。
+  const pending = explicit ? pool : pool.filter((p) => !isPageComplete(p, state.project));
   if (!pending.length) {
-    showToast('全部页面均已处理完成', 'success');
+    showToast(explicit ? '所选页面都已完成，无需处理' : '全部页面均已处理完成', 'success');
     return;
   }
 
@@ -903,6 +947,53 @@ async function runBatchAllPages() {
     showToast(`批量处理完成 ${doneCount}/${pending.length} 页`, 'success');
   }
   setStatus(`批量处理${job.stopped ? '已停止' : '结束'}：完成 ${doneCount}/${pending.length}${failCount ? `，失败 ${failCount}` : ''}`);
+}
+
+// ── 定向批量：按页勾选（只处理勾选的页） ─────────────────────────────
+let batchSelected = new Set();
+let batchAnchorId = null;
+
+function renderBatchSelect() {
+  const pages = state.project?.pages || [];
+  if (!els.batchPageList) return;
+  els.batchPageList.innerHTML = pages.map((p, i) => {
+    const done = isPageComplete(p, state.project);
+    const checked = batchSelected.has(p.id) ? 'checked' : '';
+    return `<li data-page-id="${escapeHtml(p.id)}" data-index="${i}" class="${done ? 'is-done' : ''}">
+      <input type="checkbox" ${checked} aria-label="选择第 ${i + 1} 页">
+      <span class="bp-name">${i + 1}. ${escapeHtml(p.originalFilename || p.id)}</span>
+      <span class="bp-meta">${done ? '已完成' : '未完成'}</span>
+    </li>`;
+  }).join('');
+  syncBatchSelectChecks();
+}
+
+function syncBatchSelectChecks() {
+  const pages = state.project?.pages || [];
+  els.batchPageList?.querySelectorAll('li[data-page-id]').forEach((li) => {
+    const box = li.querySelector('input[type="checkbox"]');
+    if (box) box.checked = batchSelected.has(li.dataset.pageId);
+  });
+  const sum = summarizeSelection(pages, batchSelected, state.project);
+  if (els.batchSelectCount) {
+    els.batchSelectCount.textContent = `已选 ${sum.count} / ${sum.total} 页（其中未完成 ${sum.undone} 页）`;
+  }
+  if (els.batchSelectStartBtn) {
+    els.batchSelectStartBtn.textContent = sum.count ? `开始处理所选 ${sum.count} 页` : '开始处理所选页面';
+    els.batchSelectStartBtn.disabled = sum.count === 0;
+  }
+}
+
+function openBatchSelect() {
+  const pages = state.project?.pages || [];
+  if (!pages.length) {
+    showToast('还没有页面，先导入图源', 'error');
+    return;
+  }
+  batchSelected = defaultBatchSelection(pages, state.project);
+  batchAnchorId = null;
+  renderBatchSelect();
+  if (els.batchSelectDialog && !els.batchSelectDialog.open) els.batchSelectDialog.showModal();
 }
 
 async function exportAllPagesZip() {
@@ -1225,6 +1316,52 @@ function bindEvents() {
   els.runBatchAllBtn.addEventListener('click', () => {
     document.getElementById('batchPop').open = false;
     runBatchAllPages();
+  });
+  document.getElementById('runBatchSelectBtn')?.addEventListener('click', () => {
+    document.getElementById('batchPop').open = false;
+    openBatchSelect();
+  });
+  document.getElementById('batchSelectCloseBtn')?.addEventListener('click', () => els.batchSelectDialog?.close());
+  document.getElementById('batchSelectAllBtn')?.addEventListener('click', () => {
+    batchSelected = new Set((state.project?.pages || []).map((p) => p.id));
+    syncBatchSelectChecks();
+  });
+  document.getElementById('batchSelectNoneBtn')?.addEventListener('click', () => {
+    batchSelected = new Set();
+    syncBatchSelectChecks();
+  });
+  document.getElementById('batchSelectPendingBtn')?.addEventListener('click', () => {
+    batchSelected = defaultBatchSelection(state.project?.pages || [], state.project);
+    syncBatchSelectChecks();
+  });
+  els.batchPageList?.addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-page-id]');
+    if (!li) return;
+    e.preventDefault();
+    const pages = state.project?.pages || [];
+    const idx = Number(li.dataset.index);
+    const id = li.dataset.pageId;
+    if (e.shiftKey && batchAnchorId) {
+      const anchorIdx = pages.findIndex((p) => p.id === batchAnchorId);
+      batchSelected = selectRange(pages, batchSelected, anchorIdx < 0 ? idx : anchorIdx, idx, !batchSelected.has(id));
+    } else if (batchSelected.has(id)) {
+      batchSelected.delete(id);
+      batchAnchorId = id;
+    } else {
+      batchSelected.add(id);
+      batchAnchorId = id;
+    }
+    syncBatchSelectChecks();
+  });
+  els.batchSelectStartBtn?.addEventListener('click', async () => {
+    const pages = state.project?.pages || [];
+    const chosen = pages.filter((p) => batchSelected.has(p.id));
+    if (!chosen.length) {
+      showToast('先勾选至少一页', 'error');
+      return;
+    }
+    els.batchSelectDialog?.close();
+    await runBatchAllPages(chosen);
   });
 
   els.fullPageOcrBtn.addEventListener('click', async () => {
@@ -1692,10 +1829,42 @@ function bindEvents() {
   let lastNodes = [];
   const knownNodeIds = new Set();
 
+  // 实测耗时（p50）：调度器把每次推理写进 projects/<id>/metrics.jsonl 并回填评分，
+  // 这里读同一份数据，让"手机到底快不快"有数字而不是感觉。
+  let nodeStats = {};
+  async function refreshNodeStats() {
+    const merged = {};
+    for (const task of ['detect', 'inpaint']) {
+      try {
+        const plan = await api(`/api/worker/plan?task=${task}`);
+        for (const row of plan.plan || []) {
+          merged[row.url] = merged[row.url] || {};
+          merged[row.url][task] = row.stats ? { p50: row.stats.p50, runs: row.stats.runs, fail: row.stats.fail } : null;
+        }
+      } catch {
+        // 老服务端没有这个接口时静默降级
+      }
+    }
+    nodeStats = merged;
+  }
+
+  function statsText(url) {
+    const s = nodeStats[url];
+    if (!s) return '';
+    const parts = [];
+    for (const [task, label] of [['detect', '切框'], ['inpaint', '修图']]) {
+      const row = s[task];
+      if (row && row.p50) parts.push(`${label} p50 ${row.p50}ms`);
+      else if (row && row.fail) parts.push(`${label} 失败${row.fail}次`);
+    }
+    return parts.length ? `实测 ${parts.join(' / ')}` : '实测 还没跑过';
+  }
+
   async function refreshPhoneNodes() {
     try {
       const data = await api('/api/nodes');
       lastNodes = data.nodes || [];
+      await refreshNodeStats();
       for (const n of lastNodes) {
         if (knownNodeIds.has(n.id)) continue;
         if (firstNodesPoll) { knownNodeIds.add(n.id); continue; }
@@ -1732,7 +1901,7 @@ function bindEvents() {
           <span class="node-state">${escapeHtml(stateText)}</span>
         </div>
         <div class="node-line2">
-          <span>${models ? models + ' · ' : ''}能力: ${escapeHtml(caps)}${models && n.models && n.models.ctd && !canDetect ? ' · 模型已就绪，等待 App 启动推理服务' : ''}</span>
+          <span>${models ? models + ' · ' : ''}能力: ${escapeHtml(caps)}${statsText(n.workerUrl) ? ' · ' + escapeHtml(statsText(n.workerUrl)) : ''}${models && n.models && n.models.ctd && !canDetect ? ' · 模型已就绪，等待 App 启动推理服务' : ''}</span>
           <span class="node-actions">
             <button type="button" class="use-node-btn" ${canDetect ? '' : 'disabled'} title="${canDetect ? '把该节点填入主节点地址（还需点「保存设置」生效）' : 'App 升级到 M2（CTD 切框推理）后开放一键切换'}">设为主节点</button>
             <button type="button" class="remove-node-btn ghost">移除</button>

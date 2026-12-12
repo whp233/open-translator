@@ -40,6 +40,7 @@
           <summary title="批量与高级流程" aria-label="批量处理选项">▾</summary>
           <div class="pop-panel">
             <button id="runBatchAllBtn" class="ghost">批量处理全部未完成页</button>
+            <button id="runBatchSelectBtn" class="ghost">按页选择批量…</button>
             <button id="detectParamsBtn" class="ghost">切框参数设置…</button>
             <button id="fullPageOcrBtn" class="ghost">整页云端 OCR（兜底）</button>
           </div>
@@ -495,6 +496,24 @@
       <div class="dlg-head"><h2>批量处理失败页</h2><button id="closeFailuresBtn" class="ghost">关闭</button></div>
       <p class="hint-box">点击文件名可跳到该页检查。修复后重新点「处理本页」即可。</p>
       <ul id="failuresList" class="failure-list"></ul>
+    </div>
+  </dialog>
+
+  <!-- 定向批量：只处理勾选的页 -->
+  <dialog id="batchSelectDialog">
+    <div class="dlg batch-select-dlg">
+      <div class="dlg-head"><h2>定向批量处理</h2><button id="batchSelectCloseBtn" class="ghost">关闭</button></div>
+      <p class="hint-box">勾选要处理的页（Shift 可连选），再点「开始处理」。没勾的页不会被改动。</p>
+      <div class="batch-select-tools">
+        <button id="batchSelectAllBtn" class="ghost">全选</button>
+        <button id="batchSelectNoneBtn" class="ghost">清空</button>
+        <button id="batchSelectPendingBtn" class="ghost">只选未完成</button>
+        <span id="batchSelectCount" class="batch-select-count"></span>
+      </div>
+      <ul id="batchPageList" class="batch-page-list"></ul>
+      <div class="dlg-row end">
+        <button id="batchSelectStartBtn" class="primary">开始处理所选页面</button>
+      </div>
     </div>
   </dialog>
 
