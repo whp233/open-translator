@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { readdir, stat as fsStat } from 'node:fs/promises';
+import { existsSync, readFileSync, createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeOcr } from './ocr/provider.js';
@@ -10,6 +12,8 @@ import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from '.
 import { networkInterfaces } from 'node:os';
 import { checkWorkerHealth, cropWithWorker, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
 import { ProjectStore } from './storage/project-store.js';
+import { createPairingManager, renderQrSvg } from './pairing.js';
+import { createLanGateway } from './lan-gateway.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const ROOT_DIR = resolve(__dirname, '..');
@@ -75,10 +79,77 @@ async function readJsonBody(req, maxBytes = 60 * 1024 * 1024) {
   return raw ? JSON.parse(raw) : {};
 }
 
-export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {}) {
+export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects'), pairingManager } = {}) {
   const store = new ProjectStore(projectsDir);
 
-  return createServer(async (req, res) => {
+  // 手机节点配对：注册表持久化到 data/，独立局域网网关按需拉起（0.0.0.0:3211+）
+  const pairing = pairingManager || createPairingManager({ dataFile: join(ROOT_DIR, 'data', 'pairing-nodes.json') });
+  const MODELS_DIR = join(ROOT_DIR, 'worker', 'models');
+  const manifestCache = new Map();
+
+  async function sha256File(filePath) {
+    const h = createHash('sha256');
+    for await (const chunk of createReadStream(filePath)) h.update(chunk);
+    return h.digest('hex');
+  }
+
+  async function modelsManifest() {
+    let names = [];
+    try {
+      names = (await readdir(MODELS_DIR)).filter((n) => n.endsWith('.onnx'));
+    } catch {
+      return [];
+    }
+    const out = [];
+    for (const name of names) {
+      const st = await fsStat(join(MODELS_DIR, name));
+      let cached = manifestCache.get(name);
+      if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
+        cached = {
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          entry: {
+            name,
+            size: st.size,
+            sha256: await sha256File(join(MODELS_DIR, name)),
+            url: `models/${name}`,
+          },
+        };
+        manifestCache.set(name, cached);
+      }
+      out.push(cached.entry);
+    }
+    return out;
+  }
+
+  let lanServer = null;
+  let lanPort = 0;
+
+  async function ensureLanListener() {
+    if (lanServer?.listening) return lanPort;
+    const basePort = Number(process.env.OT_LAN_PORT || 3211);
+    for (let port = basePort; port < basePort + 10; port++) {
+      const srv = createLanGateway({ manager: pairing, modelsDir: MODELS_DIR, manifestLoader: modelsManifest });
+      const ok = await new Promise((resolve) => {
+        srv.once('error', () => resolve(false));
+        srv.listen(port, '0.0.0.0', () => resolve(true));
+      });
+      if (ok) {
+        lanServer = srv;
+        lanPort = port;
+        console.log(`Open Translator 手机配对通道: http://0.0.0.0:${port} （仅配对/模型下载，不含工程数据）`);
+        return port;
+      }
+    }
+    throw new Error(`${basePort}-${basePort + 9} 端口均被占用，无法开启手机配对通道`);
+  }
+
+  function isLoopback(remote) {
+    const r = String(remote || '');
+    return r === '127.0.0.1' || r === '::1' || r === '::ffff:127.0.0.1';
+  }
+
+  const httpServer = createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
       const path = url.pathname;
@@ -183,6 +254,76 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
 
         const savedAuto = await store.saveLayerPng(body.projectId, page.id, 'auto', result.inpaintDataUrl);
         return sendJson(res, 200, { ...result, autoInpaintFile: savedAuto.autoInpaintFile });
+      }
+
+      // 2b. 手机节点扫码配对（仅本机浏览器；手机侧走独立局域网网关 /pair/claim）
+      if (method === 'GET' && path === '/api/pair/offer') {
+        if (!isLoopback(req.socket.remoteAddress)) {
+          return sendJson(res, 403, { error: '配对二维码仅允许本机浏览器生成' });
+        }
+        let port;
+        try {
+          port = await ensureLanListener();
+        } catch (err) {
+          return sendJson(res, 500, { error: err.message });
+        }
+        const offer = pairing.createOffer({ port });
+        const noLan = offer.ips.length === 0;
+        return sendJson(res, 200, {
+          ok: true,
+          ips: offer.ips,
+          port,
+          serverName: offer.serverName,
+          expiresAt: offer.expiresAt,
+          noLan,
+          hint: noLan ? '未检测到局域网 IPv4：请确认电脑已连 Wi-Fi/网线后重试' : '',
+          qrSvg: renderQrSvg(offer.qrPayload),
+        });
+      }
+
+      // 2c. 已配对手机节点列表（服务端实时探活合并 /health；token 仅回给本机前端用于一键填入）
+      if (method === 'GET' && path === '/api/nodes') {
+        if (!isLoopback(req.socket.remoteAddress)) {
+          return sendJson(res, 403, { error: '仅允许本机访问节点列表' });
+        }
+        const nodes = await Promise.all(pairing.listNodes().map(async (n) => {
+          const base = {
+            id: n.id,
+            ip: n.ip,
+            port: n.port,
+            device: n.device,
+            version: n.version,
+            caps: n.caps,
+            pairedAt: n.pairedAt,
+            token: n.token,
+            workerUrl: `http://${n.ip}:${n.port}`,
+          };
+          try {
+            const info = await checkWorkerHealth(base.workerUrl, n.token, 2500);
+            return {
+              ...base,
+              online: true,
+              authOk: info.authOk !== false,
+              platform: info.platform,
+              machine: info.machine,
+              models: info.models,
+              lowMemMode: info.lowMemMode,
+              roundTripMs: info.roundTripMs,
+            };
+          } catch {
+            return { ...base, online: false };
+          }
+        }));
+        return sendJson(res, 200, { nodes });
+      }
+
+      const nodeDelMatch = path.match(/^\/api\/nodes\/([^/]+)$/);
+      if (nodeDelMatch && method === 'DELETE') {
+        if (!isLoopback(req.socket.remoteAddress)) {
+          return sendJson(res, 403, { error: '仅允许本机移除节点' });
+        }
+        const ok = pairing.removeNode(decodeURIComponent(nodeDelMatch[1]));
+        return sendJson(res, ok ? 200 : 404, { ok });
       }
 
       // 3. 工程列表 / 创建
@@ -524,6 +665,15 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
       return sendJson(res, status, { error: err.message || 'Internal Server Error' });
     }
   });
+
+  // 手机配对局域网网关是独立监听器，主服务 close() 不会带上它——测试与优雅退出需要显式关。
+  httpServer.closePhoneGateway = () => new Promise((resolve) => {
+    if (!lanServer) return resolve();
+    const srv = lanServer;
+    lanServer = null;
+    srv.close(() => resolve());
+  });
+  return httpServer;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

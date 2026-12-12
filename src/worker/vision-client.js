@@ -43,8 +43,8 @@ async function callWorker(workerUrl, path, { method = 'GET', body = null, worker
   }
 }
 
-export async function checkWorkerHealth(workerUrl, workerToken = '') {
-  return callWorker(workerUrl, '/health', { method: 'GET', workerToken, timeoutMs: 5000 });
+export async function checkWorkerHealth(workerUrl, workerToken = '', timeoutMs = 5000) {
+  return callWorker(workerUrl, '/health', { method: 'GET', workerToken, timeoutMs });
 }
 
 export async function detectWithWorker({

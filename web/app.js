@@ -165,6 +165,10 @@ const els = {
   presetLocalWorkerBtn: document.getElementById('presetLocalWorkerBtn'),
   testWorkerBtn: document.getElementById('testWorkerBtn'),
   workerStatusBox: document.getElementById('workerStatusBox'),
+  pairQrBtn: document.getElementById('pairQrBtn'),
+  pairQrHint: document.getElementById('pairQrHint'),
+  pairQrBox: document.getElementById('pairQrBox'),
+  nodeList: document.getElementById('nodeList'),
   envKeyHint: document.getElementById('envKeyHint'),
   rawOcrOutput: document.getElementById('rawOcrOutput'),
 
@@ -1681,6 +1685,127 @@ function bindEvents() {
     }
   });
 
+  // ── 手机节点 · 扫码一键协同 ─────────────────────────────────────────
+  let pairPollTimer = null;
+  let pairCountdownTimer = null;
+  let firstNodesPoll = true;
+  let lastNodes = [];
+  const knownNodeIds = new Set();
+
+  async function refreshPhoneNodes() {
+    try {
+      const data = await api('/api/nodes');
+      lastNodes = data.nodes || [];
+      for (const n of lastNodes) {
+        if (knownNodeIds.has(n.id)) continue;
+        if (firstNodesPoll) { knownNodeIds.add(n.id); continue; }
+        knownNodeIds.add(n.id);
+        showToast(`手机节点已配对：${n.device}${n.online ? '' : '（尚未在线）'}`, 'success');
+      }
+      firstNodesPoll = false;
+    } catch {
+      lastNodes = [];
+    }
+    renderNodeList();
+  }
+
+  function renderNodeList() {
+    if (!lastNodes.length) {
+      els.nodeList.innerHTML = '<p class="node-empty">暂无已配对手机节点。点「生成配对二维码」，用手机 App 扫码即可加入。</p>';
+      return;
+    }
+    els.nodeList.innerHTML = lastNodes.map((n) => {
+      const canDetect = n.online && (n.caps || []).includes('detect');
+      const dot = !n.online ? 'off' : (n.authOk === false ? 'warn' : 'ok');
+      const stateText = !n.online
+        ? '离线（手机 App 未运行或换了网络，重新扫码即可）'
+        : (n.authOk === false ? '在线 · 配对码不符' : `在线 · ${n.roundTripMs}ms`);
+      const models = n.models ? `CTD ${n.models.ctd ? '✓' : '✗'} · LaMa ${n.models.lama ? '✓' : '✗'}` : '';
+      const caps = (n.caps || []).join(' / ') || 'health';
+      return `
+      <div class="node-card" data-id="${escapeHtml(n.id)}">
+        <div class="node-line1">
+          <span class="node-dot ${dot}"></span>
+          <strong>${escapeHtml(n.device)}</strong>
+          <span class="node-addr">${escapeHtml(n.workerUrl)}</span>
+          ${n.version ? `<span class="node-ver">v${escapeHtml(n.version)}</span>` : ''}
+          <span class="node-state">${escapeHtml(stateText)}</span>
+        </div>
+        <div class="node-line2">
+          <span>${models ? models + ' · ' : ''}能力: ${escapeHtml(caps)}${models && n.models && n.models.ctd && !canDetect ? ' · 模型已就绪，切框推理在 App M2 开放' : ''}</span>
+          <span class="node-actions">
+            <button type="button" class="use-node-btn" ${canDetect ? '' : 'disabled'} title="${canDetect ? '把该节点填入主节点地址（还需点「保存设置」生效）' : 'App 升级到 M2（CTD 切框推理）后开放一键切换'}">设为主节点</button>
+            <button type="button" class="remove-node-btn ghost">移除</button>
+          </span>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  els.nodeList.addEventListener('click', async (e) => {
+    const card = e.target.closest('.node-card');
+    if (!card) return;
+    const node = lastNodes.find((n) => n.id === card.dataset.id);
+    if (!node) return;
+    if (e.target.classList.contains('use-node-btn') && !e.target.disabled) {
+      els.workerUrlInput.value = node.workerUrl;
+      els.workerTokenInput.value = node.token || '';
+      await refreshWorkerHealth(false, { workerUrl: node.workerUrl, workerToken: node.token || '' });
+      showToast('已填入手机节点地址与配对码；点「保存设置」后生效。', 'success');
+    }
+    if (e.target.classList.contains('remove-node-btn')) {
+      try {
+        await api(`/api/nodes/${encodeURIComponent(node.id)}`, { method: 'DELETE' });
+        knownNodeIds.delete(node.id);
+        await refreshPhoneNodes();
+        showToast(`已移除节点：${node.device}`, 'success');
+      } catch (err) {
+        showToast(`移除失败: ${err.message}`, 'error');
+      }
+    }
+  });
+
+  els.pairQrBtn.addEventListener('click', async () => {
+    els.pairQrBtn.disabled = true;
+    const prevLabel = els.pairQrBtn.textContent;
+    els.pairQrBtn.textContent = '生成中…';
+    try {
+      const offer = await api('/api/pair/offer');
+      if (offer.hint) showToast(offer.hint, 'error');
+      els.pairQrBox.innerHTML = offer.qrSvg;
+      els.pairQrBox.classList.remove('hidden');
+      clearInterval(pairCountdownTimer);
+      const tick = () => {
+        const left = Math.max(0, offer.expiresAt - Date.now());
+        if (left <= 0) {
+          clearInterval(pairCountdownTimer);
+          els.pairQrHint.textContent = '二维码已过期，请重新生成';
+          return;
+        }
+        els.pairQrHint.textContent = `${Math.ceil(left / 60000)} 分钟内有效 · 手机 App「OT 计算节点」→ 扫码连接电脑`;
+      };
+      tick();
+      pairCountdownTimer = setInterval(tick, 5000);
+    } catch (err) {
+      showToast(`生成配对二维码失败: ${err.message}`, 'error');
+    } finally {
+      els.pairQrBtn.disabled = false;
+      els.pairQrBtn.textContent = prevLabel;
+    }
+  });
+
+  const startNodePolling = () => {
+    refreshPhoneNodes();
+    if (!pairPollTimer) pairPollTimer = setInterval(refreshPhoneNodes, 4000);
+  };
+  const stopNodePolling = () => {
+    clearInterval(pairPollTimer);
+    pairPollTimer = null;
+    clearInterval(pairCountdownTimer);
+    pairCountdownTimer = null;
+  };
+  els.settingsDialog.addEventListener('close', stopNodePolling);
+
   const openSettings = () => {
     els.apiKeyInput.value = state.settings.apiKey || '';
     els.baseUrlInput.value = state.settings.baseUrl || 'https://api.deepseek.com';
@@ -1691,6 +1816,7 @@ function bindEvents() {
     els.defaultFontFamilyInput.value = normalizeFontFamily(state.settings.typesetFontFamily);
     els.defaultFontSizeCapInput.value = String(state.settings.typesetFontSizeCap || 40);
     els.settingsDialog.showModal();
+    startNodePolling();
   };
   els.settingsBtn.addEventListener('click', openSettings);
 

@@ -1,5 +1,6 @@
 .env
 projects/
+data/
 gallery-test/
 node_modules/
 worker/models/*.onnx

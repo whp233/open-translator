@@ -1172,6 +1172,42 @@ textarea:focus-visible, summary:focus-visible {
 .worker-guide a:hover { text-decoration: underline; }
 .worker-note { padding: 8px; border-radius: var(--r-sm); background: var(--accent-soft); }
 
+/* 手机节点 · 扫码一键协同 */
+.phone-pair {
+  display: grid; gap: 10px; padding: 12px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--raised);
+}
+.phone-pair h3 { margin: 0; color: var(--text); font-size: 13px; }
+.pair-steps { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.pair-hint { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.pair-qr {
+  display: flex; justify-content: center; padding: 10px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: #ffffff;
+}
+.pair-qr svg { display: block; width: 232px; height: 232px; }
+.node-list { display: grid; gap: 8px; }
+.node-empty { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.node-card {
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 8px 10px; background: var(--panel); font-size: 13px;
+  min-width: 0;
+}
+.node-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.node-line1 strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 4em; }
+.node-addr { font-family: var(--font-mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.node-ver { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 0 6px; }
+.node-state { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.node-line2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.node-actions { display: flex; gap: 6px; flex: none; }
+.node-actions .use-node-btn { padding: 3px 10px; font-size: 12px; }
+.node-actions .remove-node-btn { padding: 3px 10px; font-size: 12px; }
+.node-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.node-dot.ok { background: var(--s-proofread, #2eb872); }
+.node-dot.warn { background: var(--s-draft, #e09f3e); }
+.node-dot.off { background: var(--muted); }
+
 @media (min-width: 1400px) {
   .workspace { grid-template-columns: 58px minmax(0, 1fr) minmax(360px, 420px); }
   .topbar, .dock { padding-inline: 16px; }
