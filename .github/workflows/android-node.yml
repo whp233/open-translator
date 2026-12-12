@@ -54,7 +54,13 @@ jobs:
 
       - name: Build debug APK
         working-directory: mobile-node
-        run: ./gradlew :app:assembleDebug --no-daemon
+        env:
+          # runner 镜像 /home/runner/.config 不可写，AGP 无法在默认位置生成 debug keystore；
+          # 重定向 android 用户目录到可写的 runner.temp。
+          ANDROID_USER_HOME: ${{ runner.temp }}/android-user-home
+        run: |
+          mkdir -p "$ANDROID_USER_HOME"
+          ./gradlew :app:assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
