@@ -1211,3 +1211,235 @@ textarea:focus-visible, summary:focus-visible {
     transition: none !important;
   }
 }
+
+/* ===== 任务条：批量处理 / 导出进度（Luna 重构后补充） ===== */
+.job-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+.job-spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: jobspin 0.8s linear infinite;
+}
+@keyframes jobspin { to { transform: rotate(360deg); } }
+.job-track {
+  flex: 1 1 120px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.job-track i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.18s ease;
+}
+.job-fail-count { color: var(--s-ask); font-weight: 600; }
+.job-bar .ghost { padding: 3px 9px; font-size: 11px; }
+.job-bar .danger { color: var(--s-ask); }
+
+/* ===== 工程总览 ===== */
+.ov-dialog {
+  width: min(900px, 94vw);
+  max-height: 86dvh;
+  overflow: auto;
+}
+.ov-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ov-title { display: grid; gap: 4px; min-width: 0; }
+.ov-title strong { font-size: 18px; }
+.ov-title span { font-size: 12px; color: var(--muted); }
+.ov-pct { display: grid; justify-items: end; line-height: 1.1; }
+.ov-pct b { font-size: 26px; color: var(--accent); }
+.ov-pct span { font-size: 11px; color: var(--muted); }
+.ov-progress {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.ov-progress i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--accent), #7c5cff);
+  transition: width 0.2s ease;
+}
+.ov-stages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.ov-stage {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+.ov-stage span { font-size: 11px; color: var(--muted); }
+.ov-stage b { font-size: 14px; }
+.ov-stage i {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.ov-stage i em { display: block; height: 100%; background: var(--s-proof); }
+.ov-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ov-pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+.ov-page {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+}
+.ov-page img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; }
+.ov-page.done { border-color: color-mix(in srgb, var(--s-proof) 55%, var(--border)); }
+.ov-page.active { outline: 2px solid var(--accent); }
+.ov-page-no {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+.ov-page .dots {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.ov-page .dots i { background: rgba(255, 255, 255, 0.32); }
+.ov-page .dots i.on { background: var(--s-proof); }
+.ov-recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 180px;
+  overflow: auto;
+}
+.ov-recent li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  font-size: 12px;
+}
+.ov-recent li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-recent time { color: var(--muted); font-size: 11px; }
+.ov-recent em { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 999px; }
+.ov-recent em[data-tone="ok"] { color: var(--s-proof); background: color-mix(in srgb, var(--s-proof) 15%, transparent); }
+.ov-recent em[data-tone="bad"] { color: var(--s-ask); background: color-mix(in srgb, var(--s-ask) 15%, transparent); }
+
+/* 失败页清单 */
+.failure-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 46dvh;
+  overflow: auto;
+}
+.failure-list li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  border-left: 3px solid var(--s-ask);
+}
+.failure-page {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 13px;
+}
+.failure-page:hover { text-decoration: underline; }
+.failure-list li span { font-size: 12px; color: var(--muted); }
+
+.empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+button.logo { border: 0; padding: 0; cursor: pointer; }
+button.logo:hover { filter: brightness(1.08); }
+button.logo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 768px) {
+  .job-bar { flex-wrap: wrap; padding: 6px 9px; }
+  .job-track { flex-basis: 100%; order: 5; }
+  .ov-dialog { width: 94vw; padding: 14px; }
+  .ov-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ov-pages { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+  .ov-title strong { font-size: 16px; }
+}
+
+/* ===== 修复：总览弹窗宽度 / 长工程名 / 缩略图列数 ===== */
+#overviewDialog { width: min(900px, 94vw); max-height: 88vh; }
+.ov-dialog { width: 100%; }
+.ov-title strong { overflow-wrap: anywhere; }
+.ov-pages { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+
+/* ===== 修复：手机顶栏溢出（处理本页按钮会被裁到屏幕外） ===== */
+@media (max-width: 768px) {
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 9px;
+    height: auto;
+  }
+  .brand-group { flex: 1 1 100%; min-width: 0; }
+  .pipeline { flex: 1 1 100%; order: 2; justify-content: space-between; }
+  .top-actions { flex: 1 1 100%; order: 3; justify-content: flex-start; flex-wrap: wrap; }
+  .rail { scrollbar-width: none; }
+  .rail::-webkit-scrollbar { display: none; }
+}

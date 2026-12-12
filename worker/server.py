@@ -812,9 +812,13 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            if not self._check_auth():
-                return
-            return self._send_json(200, ENGINE.health())
+            # 健康检查允许匿名：前端需要区分「节点离线」与「节点在线但配对码未填/错误」。
+            # 推理接口仍严格校验 Token；这里不返回任何图像或工程数据。
+            payload = ENGINE.health()
+            provided = (self.headers.get("X-Worker-Token") or "").strip()
+            payload["authRequired"] = bool(ACTIVE_WORKER_TOKEN)
+            payload["authOk"] = (not ACTIVE_WORKER_TOKEN) or provided == ACTIVE_WORKER_TOKEN
+            return self._send_json(200, payload)
         return self._send_json(404, {"error": "Not Found"})
 
     def _check_auth(self) -> bool:
