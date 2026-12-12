@@ -105,9 +105,11 @@ class NodeEngine(private val filesDir: File) {
             try {
                 val s = env.createSession(path.absolutePath, opts)
                 providerLabel = "XNNPACK+CPU"
+                opts.close()
                 return s
             } catch (_: Throwable) {
                 // 有些机型 / 版本对 XNNPACK 支持不完整，回退纯 CPU
+                try { opts.close() } catch (_: Throwable) {}
             }
         }
         val cpu = OrtSession.SessionOptions()
@@ -115,6 +117,7 @@ class NodeEngine(private val filesDir: File) {
         cpu.setInterOpNumThreads(1)
         cpu.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         val s = env.createSession(path.absolutePath, cpu)
+        cpu.close()
         providerLabel = "CPU"
         return s
     }
@@ -550,12 +553,12 @@ class NodeEngine(private val filesDir: File) {
             imgTensor[plane + i] = ((c shr 8) and 255) / 255f
             imgTensor[2 * plane + i] = (c and 255) / 255f
         }
-        val maskSq = ByteArray(size * size)
-        for (y in 0 until size) for (x in 0 until size) {
-            val oy = y - padTop; val ox = x - padLeft
-            if (oy < 0 || oy >= ch || ox < 0 || ox >= cw) continue
-            if (mask[oy * cw + ox].toInt() != 0) maskSq[y * size + x] = 255.toByte()
+        // 掩码先补成 side×side（外圈为 0），再最近邻缩放到 512，和图像同一尺度。
+        val sqMask = ByteArray(side * side)
+        for (y in 0 until ch) for (x in 0 until cw) {
+            if (mask[y * cw + x].toInt() != 0) sqMask[(padTop + y) * side + (padLeft + x)] = 255.toByte()
         }
+        val maskSq = ImageOps.resizeMaskNearest(sqMask, side, side, size, size)
         val maskTensor = FloatArray(plane) { if (maskSq[it].toInt() != 0) 1f else 0f }
 
         val outPx = IntArray(size * size)
