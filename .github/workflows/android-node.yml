@@ -3,7 +3,7 @@ name: android-node
 on:
   workflow_dispatch:
   push:
-    branches: [review/luna-ui-fixes, feat/android-node]
+    branches: [review/luna-ui-fixes, feat/android-node, feat/phone-host]
     paths:
       - "mobile-node/**"
       - ".github/workflows/android-node.yml"

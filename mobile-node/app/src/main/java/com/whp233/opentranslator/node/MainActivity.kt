@@ -83,6 +83,7 @@ private fun NodeScreen(onStart: () -> Unit, onStop: () -> Unit, onOpenInstallPer
     val scope = rememberCoroutineScope()
     var token by remember { mutableStateOf(NodePrefs.getToken(ctx) ?: "") }
     var localhostOnly by remember { mutableStateOf(NodePrefs.isLocalhostOnly(ctx)) }
+    var hostMode by remember { mutableStateOf(NodePrefs.isHostMode(ctx)) }
     var paired by remember { mutableStateOf(NodePrefs.getPaired(ctx)) }
     var alive by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("节点未启动") }
@@ -258,6 +259,35 @@ private fun NodeScreen(onStart: () -> Unit, onStop: () -> Unit, onOpenInstallPer
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace
         )
+
+        Spacer(Modifier.height(18.dp))
+        Text("手机主机模式", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "打开后，手机在 3210 端口托管完整工作台：电脑浏览器开下面的地址即是前端，关掉电脑本地服务也能继续。",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("启用手机主机（3210）", modifier = Modifier.weight(1f))
+            Switch(
+                checked = hostMode,
+                onCheckedChange = {
+                    hostMode = it
+                    NodePrefs.setHostMode(ctx, it)
+                    status = if (it) "手机主机已启用，点「重启节点」后在电脑浏览器打开 http://$ipText:${HostServer.HOST_PORT}"
+                    else "手机主机已关闭，点「重启节点」生效"
+                }
+            )
+        }
+        if (hostMode) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "电脑浏览器：http://$ipText:${HostServer.HOST_PORT}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace
+            )
+        }
 
         Spacer(Modifier.height(18.dp))
         Text("推理模型（可选，从电脑预下载）", style = MaterialTheme.typography.titleSmall)

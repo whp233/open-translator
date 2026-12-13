@@ -13,6 +13,8 @@ object NodePrefs {
     private const val KEY_PAIRED_NAME = "paired_name"
     private const val KEY_PAIRED_LAN_URL = "paired_lan_url"
     private const val KEY_LAN_TOKEN = "lan_token"
+    private const val KEY_HOST_MODE = "host_mode"
+    private const val KEY_HOST_TOKEN = "host_token"
 
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -67,5 +69,23 @@ object NodePrefs {
             .remove(KEY_PAIRED_LAN_URL)
             .remove(KEY_LAN_TOKEN)
             .apply()
+    }
+
+    /** 手机主机模式（P1）：true 时 NodeService 额外在 3210 托管前端与工程 API（手机当后端）。 */
+    fun isHostMode(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_HOST_MODE, false)
+
+    fun setHostMode(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_HOST_MODE, v).apply()
+    }
+
+    /** 主机数据面令牌（P3 鉴权用，头名 X-Host-Token）；P1 骨架期可为空（局域网自用免鉴权）。 */
+    fun getHostToken(ctx: Context): String? =
+        prefs(ctx).getString(KEY_HOST_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun setHostToken(ctx: Context, token: String?) {
+        prefs(ctx).edit().apply {
+            if (token.isNullOrBlank()) remove(KEY_HOST_TOKEN) else putString(KEY_HOST_TOKEN, token.trim())
+        }.apply()
     }
 }

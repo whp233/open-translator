@@ -13,12 +13,29 @@ export const STATUS_COLOR = {
   sel: '#5b6cff',
 };
 
+/**
+ * 手机主机模式判别：PC 打开 http://<手机IP>:3210 时，推理节点就在手机自身（同主机不同端口 8765）。
+ * 此时默认 workerUrl 必须是手机地址，不能沿用电脑回环 127.0.0.1（那会连回 PC 自己）。
+ * PC 本地模式保持原默认（127.0.0.1:8765 本地 worker / USB 转发）。
+ */
+export function sameHostWorkerUrl() {
+  try {
+    const { protocol, hostname } = window.location;
+    if (protocol === 'http:' || protocol === 'https:') {
+      return `${protocol}//${hostname}:8765`;
+    }
+  } catch { /* 非浏览器环境（单测）走默认 */ }
+  return 'http://127.0.0.1:8765';
+}
+
 export function loadSettings() {
+  const runningOnPhoneHost = typeof window !== 'undefined'
+    && window.location?.port === '3210';
   const defaults = {
     apiKey: '',
     baseUrl: 'https://api.deepseek.com',
     chatModel: 'deepseek-chat',
-    workerUrl: 'http://127.0.0.1:8765',
+    workerUrl: runningOnPhoneHost ? sameHostWorkerUrl() : 'http://127.0.0.1:8765',
     inpaintWorkerUrl: '',
     workerToken: '',
     detectConf: 0.38,
