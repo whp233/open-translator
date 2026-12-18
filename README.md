@@ -9,7 +9,7 @@
 
 - **队列 + 复核的工作台**：左侧页面队列与本页流程，中间画布详情，右侧翻校 / 排版 / 术语面板；支持浅色（默认）与深色主题。
 - **浏览器零传输修图**：纯白气泡由浏览器直接分类并像素级填白（`web/js/white-bubble.js`），0 次模型调用；网点 / 纹理 / 拟声框才需要视觉节点。
-- **云端 OCR + 翻译**：逐泡裁切云端 OCR、整页上下文初翻、术语表与作品背景；键值只留在本机浏览器或服务端 `.env`。
+- **云端 OCR + 翻译**：默认逐泡（逐块）识别保证归属与准确率（视觉节点只列拆不拆行、单框复读/截断保护并在截断判空后补 1 次、裁图缓存、空白跳过、无对白页自动跳过、单框重识）；设置里可选“批量拼版 OCR（实验）”把一框一块的页面拼成一张少计费页（段落数不符自动退回逐块，实测真实本子不稳）；整页上下文初翻、术语表与作品背景；键值只留在本机浏览器或服务端 `.env`。
 - **可计算的质量**：M0 五指标（回填率 / 译文覆盖率 / 残字率 / 嵌字溢出率 / 缺字率）一条命令出改前/改后对照表。
 - **零运行时依赖**：Node 18.18+（推荐 24）直接运行，无构建步骤、无 npm 运行时依赖；前端是原生 ES Modules + Canvas 2D。
 
@@ -43,7 +43,7 @@ npm start                     # http://127.0.0.1:3210
 
 ```bash
 npm run verify:m0         # 终端对照表 + gallery-test/reports/m0-report.md
-npm test                  # 13 项单测（含 M0 口径、PNG 解码、P0 数据保护）
+npm test                  # 37 项单测（含 M0 口径、PNG 编解码、P0 数据保护、OCR 批量拼版与模拟云端链路、无对白页与截断重试）
 ```
 
 当前基线（详见 [docs/M0_METRICS.md](docs/M0_METRICS.md) 与 [gallery-test/reports/m0-report.md](gallery-test/reports/m0-report.md)）：
@@ -61,7 +61,7 @@ npm test                  # 13 项单测（含 M0 口径、PNG 解码、P0 数�
 ## 测试与验证脚本
 
 ```bash
-npm test                                   # node --test
+npm test                                   # node --test（37 项）
 npm run verify-ocr                         # OCR 响应解析冒烟
 npm run verify:m0                          # M0 对照表
 npm run verify:m0:refresh                  # 重新生成样张/夹具/after 实测（需 python3 + PIL + playwright）
@@ -88,6 +88,7 @@ projects/                本地工程数据（不入库）
 - [docs/DECISIONS_2026-12-16.md](docs/DECISIONS_2026-12-16.md) — 架构决策记录（ADR）与明确不做清单
 - [CLAUDE.md](CLAUDE.md) — 给后续 Agent 的约束与工作手册
 - [docs/M0_METRICS.md](docs/M0_METRICS.md) — 五指标口径、样张协议、复现命令
+- [docs/OCR_PIPELINE.md](docs/OCR_PIPELINE.md) — OCR 批量拼版、计费口径、准确率保护与验证状态
 - [docs/UI_REDESIGN.md](docs/UI_REDESIGN.md) — 2026-12-18 前端重构的信息架构与设计说明
 - [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md) — 产品与引擎原则
 - [docs/PHONE_COMPUTE_NODE.md](docs/PHONE_COMPUTE_NODE.md) — 手机 / 局域网视觉节点部署（过渡期）
@@ -95,6 +96,7 @@ projects/                本地工程数据（不入库）
 ## 已知差距（诚实清单）
 
 - 真实 DeepSeek 链路的 M0 基线尚未跑（沙箱无 Key）；当前回填/覆盖率数字来自夹具。
+- OCR 已用真实 Key 在合成样张与真实本子 8 页上实测：合成样张拼版最快 1 次/页；真实本子上批量拼版段落不稳、与单框相似度 0.41–1.00，已降级为实验开关（默认逐块识别）；视觉节点 `_split_crop` 已改为只列拆（停用会把竖排拆碎的行拆，29 框→44 块），8 页真实本子 OCR 调用 78→53 次（约 −32%）、空框 2；单框复读/截断输出判空并走 text/rich 兜底。真实页面无人工标注基准，列拆与整框只能互比。详见 `docs/OCR_PIPELINE.md`。
 - 白泡 CV 阈值只在 3 张合成样张上校准过，真实漫画页需复标；纹理框仍依赖视觉节点 / 后续 MI-GAN。
 - 手机端仅保留过渡期 Node/Python 方案；调度层、配对、二维码、网关按决策记录不进入 main。
 - 缺字检测目前只能识别 U+FFFD / 私用区字符；浏览器逐字字形对比待补。

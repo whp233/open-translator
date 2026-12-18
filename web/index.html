@@ -103,7 +103,7 @@
             </button>
           </li>
           <li data-stage="ocr">
-            <button id="collageOcrBtn" title="逐泡裁切加白边后云端识别（节点离线时回退拼图）">
+            <button id="collageOcrBtn" title="批量拼版云端识别：同页气泡裁图裁到文字后单列拼成一张（每张计 1 页），段落数不符自动退回逐泡；节点离线时回退拼图">
               <span class="step-index"><i>2</i><span class="step-check" aria-hidden="true"></span></span>
               <span class="step-body"><b>识字</b><small></small></span>
             </button>
@@ -437,6 +437,10 @@
           <select id="modelSelect" class="hidden" aria-label="可用模型列表"></select>
         </div>
         <div id="envKeyHint" class="hint-box"></div>
+        <label class="check-field">
+          <input id="batchOcrInput" type="checkbox" />
+          <span>批量拼版 OCR（实验）<small>把同页多个气泡裁到文字后拼成一张、只计 1 页；真实漫画页的分段不稳定，默认关闭以保证准确率，仅建议在干净样张上试</small></span>
+        </label>
       </section>
 
       <section class="dlg-section">

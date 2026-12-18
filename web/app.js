@@ -124,6 +124,7 @@ const els = {
   settingsDialog: document.getElementById('settingsDialog'),
   closeSettingsBtn: document.getElementById('closeSettingsBtn'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
+  batchOcrInput: document.getElementById('batchOcrInput'),
   apiKeyInput: document.getElementById('apiKeyInput'),
   baseUrlInput: document.getElementById('baseUrlInput'),
   chatModelInput: document.getElementById('chatModelInput'),
@@ -241,7 +242,7 @@ function renderPipeline() {
 
   const allDone = !!page && !next;
   els.runAllBtn.disabled = !page || allDone || Boolean(busyStage) || runningBatch;
-  els.runAllBtn.textContent = runningBatch ? '批量处理中…' : allDone ? '本页已完成' : next && next !== 'detect' ? '继续处理' : '处理本页';
+  els.runAllBtn.textContent = runningBatch ? '批量处理中…' : allDone ? (st.noText ? '本页无对白' : '本页已完成') : next && next !== 'detect' ? '继续处理' : '处理本页';
 }
 
 function switchTab(tabName) {
@@ -458,6 +459,7 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
     // P0 数据丢失保护：检测 0 框时保留原框与译文，并确保磁盘状态没有被空框覆盖
     const preserved = Boolean(res.preserved) || (detectedBoxes.length === 0 && page.boxes.length > 0);
     if (!preserved) page.boxes = detectedBoxes;
+    if (typeof res.page?.noText === 'boolean') page.noText = res.page.noText;
     page.maskFile = res.page?.maskFile || page.maskFile;
     if (page.id === state.pageId) {
       if (!preserved) {
@@ -472,6 +474,9 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
       await saveProjectNow({ silent: true });
       showToast('CTD 未检测到气泡，已保留本页原有气泡与译文', 'info', 4500);
       setStatus('切框完成：未检测到新气泡，已保留原有框');
+    } else if (page.noText) {
+      showToast('本页未检测到对白气泡，已标为「无对白页」：批量处理会跳过，导出保留原图', 'info', 5000);
+      setStatus('切框完成：未检测到对白气泡，已标记为无对白页（可手动画框或重跑切框恢复）');
     } else {
       const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
       setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡`);
@@ -488,7 +493,7 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
   }
 }
 
-async function runOcrStage(page = currentPage(), { targetBoxIds = null } = {}) {
+async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = false } = {}) {
   if (!page || !page.boxes.length) {
     showToast('请先切框或手动画框', 'error');
     return false;
@@ -496,7 +501,7 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null } = {}) {
   const beforeBoxes = cloneBoxes(page.boxes);
   busyStage = 'ocr';
   renderPipeline();
-  setStatus(targetBoxIds ? '正在重识选中气泡...' : '正在逐泡裁切加白边并调用云端 OCR...');
+  setStatus(targetBoxIds ? '正在重识选中气泡...' : '正在准备气泡裁图并批量拼版识别...');
   try {
     try {
       const res = await api('/api/ocr-bubbles', {
@@ -506,6 +511,8 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null } = {}) {
           pageId: page.id,
           boxes: page.boxes,
           boxIds: targetBoxIds || undefined,
+          force: force || undefined,
+          batch: Boolean(state.settings.batchOcr),
           baseUrl: state.settings.baseUrl,
           workerUrl: state.settings.workerUrl,
           workerToken: state.settings.workerToken || '',
@@ -516,6 +523,7 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null } = {}) {
         page.boxes = res.page.boxes;
       }
       page.ocrRawText = res.page?.ocrRawText || '';
+      page.ocrCache = res.page?.ocrCache || null;
       if (page.id === state.pageId) {
         history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'OCR 识字' });
         els.rawOcrOutput.textContent = page.ocrRawText || '（空返回）';
@@ -523,14 +531,28 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null } = {}) {
         syncTypesetInspector(els);
       }
       renderPageList(els);
+      const s = res.stats || {};
+      const statParts = [];
+      if (s.batches || s.cloudRequests) {
+        statParts.push(`云端 ${s.billedPages ?? 0} 页 / ${s.cloudRequests ?? 0} 次`);
+        if (s.cached) statParts.push(`缓存命中 ${s.cached}`);
+        if (s.skippedBlank) statParts.push(`空白跳过 ${s.skippedBlank}`);
+        if (s.fallbackParts) statParts.push(`单泡补识 ${s.fallbackParts} 块`);
+        if (s.guardRetries) statParts.push(`截断重试 ${s.guardRetries} 块`);
+      }
+      const errItems = (res.results || []).filter((r) => r.via === 'error' || r.error);
       const emptyLeft = (res.results || []).filter((r) => !r.text).length;
-      if (emptyLeft > 0) {
+      if (errItems.length) {
+        showToast(`有 ${errItems.length} 个气泡 OCR 失败：${errItems[0].error || '未知错误'}`, 'error', 5000);
+      } else if (emptyLeft > 0) {
         showToast(`识字完成 ${res.updated}/${res.total}（${emptyLeft} 个未检出文字，可调框后单点「重识」）`, 'info', 4500);
       }
-      setStatus(`逐泡 OCR 完成：更新 ${res.updated}/${res.total} 个气泡原文`);
+      setStatus(`识字完成：更新 ${res.updated}/${res.total} 个气泡原文${statParts.length ? `（${statParts.join('，')}）` : ''}`);
       return true;
     } catch (bubbleErr) {
-      if (targetBoxIds) throw bubbleErr;
+      // 只有视觉节点不可达才回退拼图；云端 Key/计费等错误直接暴露，避免二次调用云端
+      const workerDown = /无法连接视觉节点|连接视觉节点超时/.test(String(bubbleErr.message || ''));
+      if (targetBoxIds || !workerDown) throw bubbleErr;
       setStatus(`视觉节点离线 (${bubbleErr.message})，回退编号拼图模式...`);
     }
 
@@ -551,6 +573,7 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null } = {}) {
       if (txt) { b.originalText = txt; filled++; }
     }
     page.ocrRawText = res.rawText || '';
+    page.ocrCache = null;
     if (page.id === state.pageId) {
       history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: '拼图 OCR' });
       els.rawOcrOutput.textContent = page.ocrRawText || '（空返回）';
@@ -1150,7 +1173,7 @@ function bindEvents() {
 
   // Select Quick Actions
   els.selOcrBtn.addEventListener('click', () => {
-    if (state.selectedBoxId) runOcrStage(currentPage(), { targetBoxIds: [state.selectedBoxId] });
+    if (state.selectedBoxId) runOcrStage(currentPage(), { targetBoxIds: [state.selectedBoxId], force: true });
   });
   els.selInpaintBtn.addEventListener('click', () => {
     if (state.selectedBoxId) runInpaintStage(currentPage(), { targetIds: [state.selectedBoxId] });
@@ -1310,7 +1333,7 @@ function bindEvents() {
       return;
     }
     if (action === 'reocr') {
-      runOcrStage(currentPage(), { targetBoxIds: [boxId] });
+      runOcrStage(currentPage(), { targetBoxIds: [boxId], force: true });
       return;
     }
     if (action === 'retrans') {
@@ -1586,6 +1609,7 @@ function bindEvents() {
       workerUrl: els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765',
       inpaintWorkerUrl: els.inpaintWorkerUrlInput.value.trim(),
       workerToken: els.workerTokenInput.value.trim(),
+      batchOcr: els.batchOcrInput.checked,
     };
     saveSettingsToStorage(state.settings);
     els.settingsDialog.close();
@@ -1735,6 +1759,7 @@ async function init() {
   els.workerUrlInput.value = state.settings.workerUrl;
   els.inpaintWorkerUrlInput.value = state.settings.inpaintWorkerUrl || '';
   els.workerTokenInput.value = state.settings.workerToken || '';
+  els.batchOcrInput.checked = Boolean(state.settings.batchOcr);
 
   const health = await api('/api/health');
   els.envKeyHint.textContent = health.hasEnvKey

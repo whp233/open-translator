@@ -1,7 +1,9 @@
+import { STAGE_KEYS, stageStatus as computeStageStatus, isSfxKeptBox } from './page-status.js';
+
+export { STAGE_KEYS };
+
 const SETTINGS_KEY = 'open_translator_settings_v3';
 const THEME_KEY = 'open_translator_theme_v1';
-
-export const STAGE_KEYS = ['detect', 'ocr', 'inpaint', 'translate'];
 
 export const STATUS_COLOR = {
   pending: '#737d91',
@@ -92,23 +94,11 @@ export function currentBox() {
 }
 
 export function isSfxKept(box) {
-  const mode = box?.sfxMode || 'inherit';
-  if (mode === 'keep') return true;
-  if (mode === 'translate') return false;
-  return (state.project?.sfxMode || 'translate') === 'keep';
+  return isSfxKeptBox(box, state.project?.sfxMode || 'translate');
 }
 
 export function stageStatus(page) {
-  const boxes = page?.boxes || [];
-  const filled = boxes.filter((b) => (b.originalText || '').trim()).length;
-  const need = boxes.filter((b) => !isSfxKept(b) && (b.originalText || '').trim());
-  const translated = need.filter((b) => (b.translatedText || '').trim()).length;
-  return {
-    detect: { done: boxes.length > 0, meta: boxes.length ? `${boxes.length} 框` : '' },
-    ocr: { done: filled > 0, meta: boxes.length ? `${filled}/${boxes.length}` : '' },
-    inpaint: { done: !!page?.autoInpaintFile, meta: page?.autoInpaintFile ? '已修' : '' },
-    translate: { done: need.length > 0 && translated === need.length, meta: need.length ? `${translated}/${need.length}` : '' },
-  };
+  return computeStageStatus(page, state.project?.sfxMode || 'translate');
 }
 
 /**

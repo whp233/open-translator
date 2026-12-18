@@ -1,5 +1,5 @@
 import { escapeHtml } from './api.js';
-import { state, currentPage, currentBox, STAGE_KEYS } from './state.js';
+import { state, currentPage, currentBox, STAGE_KEYS, stageStatus } from './state.js';
 import { resolveBoxStyle } from './typeset.js';
 
 export function showToast(msg, tone = 'info', durationMs = 3200) {
@@ -91,7 +91,7 @@ export function renderPageList(els) {
   }
   els.pageList.innerHTML = pages
     .map((p, idx) => {
-      const st = stageStatusOf(p);
+      const st = stageStatus(p);
       const dots = STAGE_KEYS.map((k) => `<i class="${st[k].done ? 'on' : ''}" title="${STAGE_LABEL[k]}"></i>`).join('');
       const thumbUrl = `/api/projects/${state.project.id}/files/raw/${encodeURIComponent(p.rawFile)}`;
       return `<li class="page-chip ${p.id === state.pageId ? 'active' : ''}" data-page-id="${p.id}" title="${escapeHtml(p.originalFilename)}">
@@ -113,28 +113,8 @@ export function renderPageList(els) {
 
 const STAGE_LABEL = { detect: '切框', ocr: '识字', inpaint: '修图', translate: '初翻' };
 
-function stageStatusOf(page) {
-  // 延迟 import 会造成循环，这里直接基于 state 的 isSfxKept 逻辑做轻量副本
-  const boxes = page?.boxes || [];
-  const filled = boxes.filter((b) => (b.originalText || '').trim()).length;
-  const projectSfxKeep = (state.project?.sfxMode || 'translate') === 'keep';
-  const kept = (b) => {
-    const mode = b?.sfxMode || 'inherit';
-    if (mode === 'keep') return true;
-    if (mode === 'translate') return false;
-    return projectSfxKeep;
-  };
-  const need = boxes.filter((b) => !kept(b) && (b.originalText || '').trim());
-  const translated = need.filter((b) => (b.translatedText || '').trim()).length;
-  return {
-    detect: { done: boxes.length > 0, meta: boxes.length ? `${boxes.length} 框` : '' },
-    ocr: { done: filled > 0, meta: boxes.length ? `${filled}/${boxes.length}` : '' },
-    inpaint: { done: !!page?.autoInpaintFile, meta: page?.autoInpaintFile ? '已修' : '' },
-    translate: { done: need.length > 0 && translated === need.length, meta: need.length ? `${translated}/${need.length}` : '' },
-  };
-}
-
 function pagesStateText(st) {
+  if (st.noText) return '无对白页';
   if (!st.detect.done) return '未开始';
   if (!st.ocr.done) return '待识字';
   if (!st.inpaint.done) return '待修图';
