@@ -1,0 +1,63 @@
+# CLAUDE.md — open-translator Agent 项目须知
+
+> 给后续参与开发的 AI / 协作者看的约束与实践手册。**任何架构变更前先读 [docs/DECISIONS_2026-12-16.md](docs/DECISIONS_2026-12-16.md)。**
+
+## 项目一句话
+
+轻量级漫画/同人汉化工作台：浏览器是唯一的几何与渲染真相源；Node 3210 负责工程存储与云端代理；视觉算力节点只做纯张量函数（/detect、/inpaint）。
+
+## 当前架构（按决策记录）
+
+| 层 | 位置 | 职责 | 红线 |
+|---|---|---|---|
+| 浏览器前端 | `web/`（原生 ES Modules + Canvas 2D，无构建步骤） | 解码/缩放/裁切/掩码/白泡 CV/修图路由/合成/嵌字/导出 | 不跑 ML 模型 |
+| Node 网关 | `src/server.js`（零依赖，default 3210） | 工程存储、静态资源、OCR/翻译云代理、视觉节点代理 | API key 不出本机；不做图片中转双跳 |
+| 视觉节点 | `worker/server.py`（过渡期 PC 实现） | /health、/detect、/inpaint、/crops | 无状态；不认识页/框/字体/几何 |
+| 云端 | DeepSeek OCR + Chat | 逐泡 OCR、整页翻译 + 术语表 | 禁止让 VLM 输出框坐标 |
+
+工程数据：`projects/<id>/project.json` + `raw/`、`auto/`、`paint/`、`mask/`；原图只读，两层修补可回溯，导出时叠加。
+前端状态集中在 `web/js/state.js`；画布渲染在 `web/js/canvas-engine.js`；排版在 `web/js/typeset.js`；白泡分类/直填在 `web/js/white-bubble.js`。
+
+## 明确不做（提了直接否）
+
+- 手机全栈 / 手机 detect / 手机 crops / 手机排版 / 手机导出成品 / 手机全流程 UI
+- 调度层、配对、二维码、网关、故障转移、自适应选路
+- QNN·HTP / NNAPI / OpenVINO / 4GB 上跑 SD / 老 Intel 的 INT8 量化
+- 让 VLM 输出几何坐标
+- 在 M0 未通过（R-09）前增加新功能（修 bug、补测试、文档、度量除外）
+
+## 开发约定
+
+- **零依赖**：`src/`、`web/` 不引入 npm 运行时依赖；Node ≥18.18（推荐 24）。`web/` 没有打包器，直接写原生 ESM。
+- 界面中文；代码标识符英文；保持现有模块拆分，不要把逻辑重新塞回 `web/app.js`。
+- 修改 `web/index.html` 时保留 `app.js` 依赖的元素 id/class 契约；改 id 必须同步改 `web/app.js`。
+- 任何会覆盖用户译文的操作必须先确认或可撤销；检测到 0 框时必须保留原有气泡与译文。
+- 新增度量/验证脚本放 `scripts/`，测试放 `test/*.test.js`（`node --test`）。
+- 提交信息用中文、说明动机与验证方式；一个提交只做一件事。
+
+## 常用命令
+
+```bash
+npm start                 # 启动 http://127.0.0.1:3210
+npm test                  # node --test（当前测试基线：见 README）
+npm run verify-ocr        # OCR 解析冒烟
+npm run verify:m0         # M0 度量：3 张样张 + 手标 → 改前/改后对照表
+node scripts/verify-report.mjs --run gallery-test/runs/<name>   # 评估某次真实产物
+```
+
+## M0 五指标（唯一质量判据）
+
+回填率 ≥95% ｜ 译文覆盖率 ≥95% ｜ 残字率 ≤2%（仅 flat 框，相对阈值） ｜ 嵌字溢出率 ≤3% ｜ 缺字率 0%（硬门槛）。
+定义、样本格式、运行方式见 `docs/M0_METRICS.md`。**不要凭主观感受判断质量，先跑表。**
+
+## 里程碑顺序
+
+M0 度量 → M1 修图路由（白泡直填/纹理 MI-GAN/拟声只遮字）→ M2 复核体验（队列+问题页+键盘判定+批量接受）→ M3 传输与手机（裸 RGBA + 请求合并）。
+决策门按内存判断：手机能常驻全部模型且 PC 不跑 ONNX。
+
+## 当前状态与已知差距（2026-12-18）
+
+- 已落地：决策文档、仓库收口、M0 样本+脚本+基线报告、浏览器白泡分类与 flat 直填首版、前端工作台重构。
+- 过渡期遗留：`worker/server.py` 仍可在 PC 跑 CTD/LaMa；旧 UI 分支 `feat/ui-redesign`/`redesign-ui` 已清理；`review/luna-ui-fixes` 的调度/手机等超范围功能未合入 main。
+- 未验证：MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准。
+- 诚实原则：报告与提交里区分“实测”“夹具校准”“未测”，不要混写。
