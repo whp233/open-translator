@@ -128,6 +128,7 @@
 | 2026-12-18 | 落实 ADR-13：`_split_crop` 停用行拆、只列拆（29 框→44 块），单框复读/截断保护；真实 Key 重跑列拆默认：53 次调用（旧 78，−32%）、空框 2、与整框相似度均值 0.933；真实本子测试数据与脚本已删除 | `worker/server.py`、`src/worker/vision-client.js`、`src/ocr/deepseek-ocr.js`、`docs/OCR_PIPELINE.md` |
 | 2026-12-18 | 用户确认第 7 页为纯拟声词、无对白的空白页；落实 ADR-14/15：无对白页 `noText` 标记（不阻塞批量，检测接口持久化）+ 截断保护判空后自动补 1 次首选 purpose（`stats.guardRetries`），纯空返回不重试；抽离 `web/js/page-status.js`；单测 28→37 项全过，界面冒烟 15/15，`verify:m0` 无回退 | `web/js/page-status.js`、`web/js/state.js`、`web/js/ui.js`、`web/app.js`、`src/server.js`、`src/storage/project-store.js`、`src/ocr/{bubble-ocr,deepseek-ocr}.js`、`test/*.test.js` |
 | 2026-12-18 | 提交 OCR 机制重设计（`fedc7a0`）；落实 M2 复核体验：左侧「待复核」队列筛选 + 每页存疑/未译/待校计数 + 点进定位问题框、键盘 J/K/A/Q/Shift+A 判定、翻校栏「接受」按钮批量接受本页（可撤销）；`ui.js` 去掉重复 stageStatusOf；单测 37→40 项全过，界面冒烟 15→21 项全过、0 报错；验收「单页人工 ≤30 秒」未计时实测 | `web/js/page-status.js`、`web/js/ui.js`、`web/app.js`、`web/index.html`、`web/styles.css`、`web/js/icons.js`、`scripts/ui-smoke.mjs`、`test/page-status.test.js`、`docs/UI_REDESIGN.md` |
+| 2026-12-19 | 新增 Studio 主题为默认界面（`web/index.html` + `web/styles.css`：中性灰白底 + 靛蓝主色、流程条移到画布上方、气泡列表选中展开/未选中收起），旧版保留为可切换的「经典」主题（`web/classic.html` + `web/classic.css`），设置 →「界面风格」切换并存 localStorage；单测 40 项、界面冒烟 24/24（含经典主题 3 项）、`verify:m0` 无回退 | `web/index.html`、`web/styles.css`、`web/classic.html`、`web/classic.css`、`web/js/ui.js`、`web/app.js`、`scripts/ui-smoke.mjs`、`docs/UI_REDESIGN.md`、`docs/screenshots/*` |
 
 ## 附录 B · 与当前代码的差距（诚实清单）
 

@@ -3,11 +3,11 @@
 > 轻量级漫画 / 同人汉化工作台：**浏览器是唯一的几何与渲染真相源**，Node 3210 负责工程存储与云端代理，视觉节点只做纯张量函数。
 > 架构与取舍以 [docs/DECISIONS_2026-12-16.md](docs/DECISIONS_2026-12-16.md) 为准；开发前先读 [CLAUDE.md](CLAUDE.md)。
 
-![工作台界面](docs/screenshots/workspace-light.png)
+![工作台界面](docs/screenshots/studio-light.png)
 
 ## 现在是什么样
 
-- **队列 + 复核的工作台**：左侧页面队列（「待复核」筛选 + 每页存疑/未译/待校计数）与本页流程，中间画布详情，右侧翻校 / 排版 / 术语面板；键盘 J/K 切框、A 标已校并跳下一框、Q 标存疑、Shift+A（或「接受」按钮）接受本页；支持浅色（默认）与深色主题。
+- **队列 + 复核的工作台**：左侧页面队列（「待复核」筛选 + 每页存疑/未译/待校计数），画布上方四步流程条，中间画布详情，右侧翻校 / 排版 / 术语面板；键盘 J/K 切框、A 标已校并跳下一框、Q 标存疑、Shift+A（或「接受」按钮）接受本页；支持浅色（默认）与深色，并可在设置里切换「界面风格」：**Studio（新版默认）** 或 **经典（Editorial 纸感）**。
 - **浏览器零传输修图**：纯白气泡由浏览器直接分类并像素级填白（`web/js/white-bubble.js`），0 次模型调用；网点 / 纹理 / 拟声框才需要视觉节点。
 - **云端 OCR + 翻译**：默认逐泡（逐块）识别保证归属与准确率（视觉节点只列拆不拆行、单框复读/截断保护并在截断判空后补 1 次、裁图缓存、空白跳过、无对白页自动跳过、单框重识）；设置里可选“批量拼版 OCR（实验）”把一框一块的页面拼成一张少计费页（段落数不符自动退回逐块，实测真实本子不稳）；整页上下文初翻、术语表与作品背景；键值只留在本机浏览器或服务端 `.env`。
 - **可计算的质量**：M0 五指标（回填率 / 译文覆盖率 / 残字率 / 嵌字溢出率 / 缺字率）一条命令出改前/改后对照表。
@@ -32,8 +32,8 @@ npm start                     # http://127.0.0.1:3210
 | 区域 | 作用 |
 |---|---|
 | 顶部栏 | 工程切换、**处理本页 / 批量**、导出、API / 节点状态、主题、设置 |
-| 左侧栏 | **页面队列**（缩略图 + 四阶段进度点）与 **本页流程**（切框 → 识字 → 修图 → 初翻，可单步执行） |
-| 中央 | 工具坞（选择 / 抓手 / 画框 / 笔刷 / 图章 / 橡皮 / 撤销 / 对比）、上下文选项条、画布、缩放坞 |
+| 左侧栏 | **页面队列**（筛选分段、缩略图、四阶段进度点、待复核计数）；经典主题下还包含 **本页流程** 卡片 |
+| 中央 | 画布上方 **流程步骤条**（切框 → 识字 → 修图 → 初翻，可单步执行）；悬浮工具坞（选择 / 抓手 / 画框 / 笔刷 / 图章 / 橡皮 / 撤销 / 对比）、画布、底部上下文操作条、缩放坞 |
 | 右侧栏 | **翻校**（气泡卡片、状态、原文/译文、重识/重翻/删）、**排版**（风格预设、字体、描边、行距、旋转）、**术语与风格** |
 | 底部 | 状态栏：当前操作结果与快捷键提示 |
 
@@ -73,7 +73,7 @@ node scripts/seed-demo.mjs                 # 可选：用 3 张样张灌演示�
 ## 目录结构
 
 ```text
-web/                     原生 ESM 前端（index.html / styles.css / app.js / js/*）
+web/                     原生 ESM 前端（Studio：index.html / styles.css；经典：classic.html / classic.css；共用 app.js / js/*）
 src/                     Node 网关（server.js）、工程存储、OCR/翻译代理、worker 客户端
 worker/                  Python 视觉节点（过渡期实现：CTD / LaMa / crops）
 scripts/                 verify-report.mjs（M0）、m0-browser-run.mjs、ui-smoke.mjs 等
@@ -89,7 +89,7 @@ projects/                本地工程数据（不入库）
 - [CLAUDE.md](CLAUDE.md) — 给后续 Agent 的约束与工作手册
 - [docs/M0_METRICS.md](docs/M0_METRICS.md) — 五指标口径、样张协议、复现命令
 - [docs/OCR_PIPELINE.md](docs/OCR_PIPELINE.md) — OCR 批量拼版、计费口径、准确率保护与验证状态
-- [docs/UI_REDESIGN.md](docs/UI_REDESIGN.md) — 2026-12-18 前端重构的信息架构与设计说明
+- [docs/UI_REDESIGN.md](docs/UI_REDESIGN.md) — 前端重构与 Studio / 经典两套主题的信息架构说明
 - [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md) — 产品与引擎原则
 - [docs/PHONE_COMPUTE_NODE.md](docs/PHONE_COMPUTE_NODE.md) — 手机 / 局域网视觉节点部署（过渡期）
 

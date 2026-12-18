@@ -135,6 +135,20 @@ const proj = await page.evaluate(async () => {
 check('P1 已保存 autoInpaintFile', Boolean(proj?.autoInpaintFile), proj?.autoInpaintFile || '');
 await page.screenshot({ path: join(outDir, 'light-after-inpaint.png') });
 
+// classic theme（保留的旧版 Editorial 界面）
+const classicCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const classicPage = await classicCtx.newPage();
+const classicErrors = [];
+classicPage.on('pageerror', (e) => classicErrors.push('pageerror: ' + e.message));
+classicPage.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) classicErrors.push('console: ' + m.text()); });
+await classicPage.goto(url + '/classic.html', { waitUntil: 'networkidle' });
+await classicPage.waitForTimeout(900);
+check('经典主题页面加载无 JS 报错', classicErrors.length === 0, classicErrors.join(' | '));
+check('经典主题显示 3 页队列', await classicPage.locator('#pageList .page-chip').count() === 3);
+check('经典主题设置里可切换界面风格', await classicPage.locator('#uiStyleSelect').inputValue() === 'classic');
+await classicPage.screenshot({ path: join(outDir, 'classic-main.png') });
+await classicCtx.close();
+
 const failed = checks.filter((c) => !c.ok);
 // 视觉节点离线时点击「修图」会预期向 /api/worker/inpaint 发起请求并失败一次
 const finalErrors = errors.filter((e) => !/favicon/.test(e) && !/\/api\/worker\/inpaint/.test(e));

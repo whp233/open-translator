@@ -12,7 +12,7 @@ import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine
 import { routeAndFillBubbles, boxRectPx } from './js/white-bubble.js';
 import {
   showToast, showModalConfirm, showModalInput,
-  renderPageList, renderBoxList, updateBoxSummary, syncTypesetInspector, renderGlossary, syncToolSelectionUI,
+  renderPageList, renderBoxList, updateBoxSummary, syncTypesetInspector, renderGlossary, syncToolSelectionUI, formatBoxPreview,
 } from './js/ui.js';
 
 const els = {
@@ -26,6 +26,7 @@ const els = {
   imageUploadInput: document.getElementById('imageUploadInput'),
 
   pipeline: document.getElementById('pipeline'),
+  stagePageTitle: document.getElementById('stagePageTitle'),
   detectWorkerBtn: document.getElementById('detectWorkerBtn'),
   collageOcrBtn: document.getElementById('collageOcrBtn'),
   inpaintWorkerBtn: document.getElementById('inpaintWorkerBtn'),
@@ -126,6 +127,7 @@ const els = {
   statusText: document.getElementById('statusText'),
 
   settingsDialog: document.getElementById('settingsDialog'),
+  uiStyleSelect: document.getElementById('uiStyleSelect'),
   closeSettingsBtn: document.getElementById('closeSettingsBtn'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
   batchOcrInput: document.getElementById('batchOcrInput'),
@@ -155,6 +157,20 @@ const els = {
   helpDialog: document.getElementById('helpDialog'),
   closeHelpBtn: document.getElementById('closeHelpBtn'),
 };
+
+// 界面风格：studio（新版）| classic（经典 Editorial 纸感）
+const UI_STYLE_KEY = 'open_translator_ui_style_v1';
+const UI_STYLE = document.documentElement.dataset.uiStyle === 'classic' ? 'classic' : 'studio';
+(function guardUiStyleRoute() {
+  let saved = null;
+  try { saved = localStorage.getItem(UI_STYLE_KEY); } catch { /* ignore */ }
+  if (UI_STYLE === 'classic') {
+    if (saved === 'studio') location.replace('/');
+    else if (!saved) { try { localStorage.setItem(UI_STYLE_KEY, 'classic'); } catch { /* ignore */ } }
+  } else if (saved === 'classic') {
+    location.replace('/classic.html');
+  }
+})();
 
 let runningBatch = false;
 let busyStage = null; // 'detect' | 'ocr' | 'inpaint' | 'translate' | null
@@ -233,6 +249,11 @@ function renderPipeline() {
   const st = stageStatus(page);
   const next = STAGE_KEYS.find((k) => !st[k].done);
   els.pipeline.classList.toggle('no-page', !page);
+  if (els.stagePageTitle) {
+    const pages = state.project?.pages || [];
+    const idx = pages.findIndex((p) => p.id === page?.id);
+    els.stagePageTitle.textContent = page ? `P${idx + 1} · ${page.originalFilename}` : '未选择页面';
+  }
 
   STAGE_KEYS.forEach((k) => {
     const li = els.pipeline.querySelector(`[data-stage="${k}"]`);
@@ -425,6 +446,7 @@ async function selectPage(pageId, { skipFlush = false } = {}) {
   renderBoxList(els);
   syncTypesetInspector(els);
   syncToolSelectionUI(els);
+  if (page.boxes?.length) selectBoxById(page.boxes[0].id, { scroll: false });
   renderPipeline();
   setStatus(`已加载 ${page.originalFilename} (${state.rawImg.naturalWidth}×${state.rawImg.naturalHeight})`);
 }
@@ -1493,6 +1515,8 @@ function bindEvents() {
     const box = currentPage()?.boxes.find((b) => b.id === card.dataset.boxId);
     if (!box) return;
     box[field] = e.target.value;
+    const previewEl = card.querySelector('.box-preview');
+    if (previewEl) previewEl.textContent = formatBoxPreview(box);
     if (field === 'status') {
       card.dataset.status = box.status;
       canvas.requestOverlay();
@@ -1750,6 +1774,12 @@ function bindEvents() {
     };
     saveSettingsToStorage(state.settings);
     els.settingsDialog.close();
+    const nextStyle = els.uiStyleSelect?.value || UI_STYLE;
+    if (nextStyle !== UI_STYLE) {
+      try { localStorage.setItem(UI_STYLE_KEY, nextStyle); } catch { /* ignore */ }
+      location.href = nextStyle === 'classic' ? '/classic.html' : '/';
+      return;
+    }
     if (state.settings.apiKey) document.getElementById('apiHintBtn')?.classList.add('hidden');
     refreshWorkerHealth(true);
     showToast('设置已保存到本地浏览器', 'success');
@@ -1905,6 +1935,7 @@ async function init() {
   els.inpaintWorkerUrlInput.value = state.settings.inpaintWorkerUrl || '';
   els.workerTokenInput.value = state.settings.workerToken || '';
   els.batchOcrInput.checked = Boolean(state.settings.batchOcr);
+  if (els.uiStyleSelect) els.uiStyleSelect.value = UI_STYLE;
 
   const health = await api('/api/health');
   els.envKeyHint.textContent = health.hasEnvKey
