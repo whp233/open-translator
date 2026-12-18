@@ -17,6 +17,56 @@ export function isSfxKeptBox(box, projectSfxMode = 'translate') {
   return projectSfxMode === 'keep';
 }
 
+/** 单个气泡的复核问题分类：question（存疑）> untranslated（未译）> unproofread（已译未校）；无问题返回 null。 */
+export function boxIssue(box, projectSfxMode = 'translate') {
+  const kept = isSfxKeptBox(box, projectSfxMode);
+  const hasSrc = Boolean((box.originalText || '').trim());
+  const hasDst = Boolean((box.translatedText || '').trim());
+  if (box.status === 'question') return 'question';
+  if (!kept && hasSrc && !hasDst) return 'untranslated';
+  if (hasDst && (box.status || 'pending') !== 'proofread') return 'unproofread';
+  return null;
+}
+
+/** 一页里还需要人工处理的框 id（按阅读顺序）。 */
+export function reviewBoxIds(page, projectSfxMode = 'translate') {
+  const ids = [];
+  for (const b of page?.boxes || []) {
+    if (boxIssue(b, projectSfxMode)) ids.push(b.id);
+  }
+  return ids;
+}
+
+/** 复核信息：存疑 / 未译 / 待校 计数 + 问题框 id 列表；firstIssueId 优先指向存疑框。 */
+export function pageReviewInfo(page, projectSfxMode = 'translate') {
+  let question = 0;
+  let untranslated = 0;
+  let unproofread = 0;
+  const issueIds = [];
+  let firstQuestionId = null;
+  for (const b of page?.boxes || []) {
+    const issue = boxIssue(b, projectSfxMode);
+    if (!issue) continue;
+    issueIds.push(b.id);
+    if (issue === 'question') {
+      question++;
+      if (!firstQuestionId) firstQuestionId = b.id;
+    } else if (issue === 'untranslated') {
+      untranslated++;
+    } else {
+      unproofread++;
+    }
+  }
+  return {
+    question,
+    untranslated,
+    unproofread,
+    total: issueIds.length,
+    issueIds,
+    firstIssueId: firstQuestionId || issueIds[0] || null,
+  };
+}
+
 export function stageStatus(page, projectSfxMode = 'translate') {
   const boxes = page?.boxes || [];
   if (isNoTextPage(page)) {

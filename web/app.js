@@ -3,6 +3,7 @@ import {
   saveSettingsToStorage, loadTheme, applyTheme, history, cloneBoxes, isSfxKept,
 } from './js/state.js';
 import { api, escapeHtml, loadImage, readFileAsDataUrl } from './js/api.js';
+import { pageReviewInfo, reviewBoxIds } from './js/page-status.js';
 import { hydrateIcons } from './js/icons.js';
 import { PRESETS, autoFitBoxFont } from './js/typeset.js';
 import { buildBubbleCollage } from './js/collage.js';
@@ -81,6 +82,7 @@ const els = {
   rawPeekPill: document.getElementById('rawPeekPill'),
 
   boxSummary: document.getElementById('boxSummary'),
+  acceptPageBtn: document.getElementById('acceptPageBtn'),
   sortBoxesBtn: document.getElementById('sortBoxesBtn'),
   autoFitFontsBtn: document.getElementById('autoFitFontsBtn'),
   reOcrEmptyBtn: document.getElementById('reOcrEmptyBtn'),
@@ -118,6 +120,8 @@ const els = {
   glossaryList: document.getElementById('glossaryList'),
 
   pageList: document.getElementById('pageList'),
+  pageQueueFilter: document.getElementById('pageQueueFilter'),
+  reviewPageCount: document.getElementById('reviewPageCount'),
   pageCount: document.getElementById('pageCount'),
   statusText: document.getElementById('statusText'),
 
@@ -896,6 +900,119 @@ function deleteSelectedBox() {
   markDirty();
 }
 
+// -------------------- 复核体验（M2）：问题框导航 / 键盘判定 / 批量接受 --------------------
+
+/** 选中某个气泡并同步画布与列表；当前状态筛选隐藏它时自动切回「全部」。 */
+function selectBoxById(boxId, { center = false, scroll = true } = {}) {
+  const page = currentPage();
+  if (!page) return null;
+  const box = page.boxes.find((b) => b.id === boxId);
+  if (!box) return null;
+  state.selectedBoxId = box.id;
+  if (state.statusFilter !== 'all' && (box.status || 'pending') !== state.statusFilter) {
+    state.statusFilter = 'all';
+    els.statusFilterGroup.querySelectorAll('[data-filter]').forEach((c) => c.classList.toggle('active', c.dataset.filter === 'all'));
+    renderBoxList(els);
+  }
+  els.boxList.querySelectorAll('.box-card').forEach((c) => c.classList.toggle('active', c.dataset.boxId === box.id));
+  syncTypesetInspector(els);
+  syncToolSelectionUI(els);
+  canvas.requestOverlay();
+  if (center) canvas.centerOnBox(box);
+  if (scroll) els.boxList.querySelector(`[data-box-id="${box.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return box;
+}
+
+/** 批量改气泡校对状态（写入撤销快照）；返回实际改动数量。 */
+function applyBoxesStatus(page, ids, status, label) {
+  const idSet = new Set(ids);
+  const targets = (page?.boxes || []).filter((b) => idSet.has(b.id) && (b.status || 'pending') !== status);
+  if (!targets.length) return 0;
+  const beforeBoxes = cloneBoxes(page.boxes);
+  for (const b of targets) b.status = status;
+  history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label });
+  renderBoxList(els);
+  renderPipeline();
+  renderPageList(els);
+  canvas.requestOverlay();
+  markDirty();
+  return targets.length;
+}
+
+/** 键盘复核：把当前选中（或第一个待复核）气泡标为指定状态，并跳到下一个待复核气泡。 */
+function reviewMarkCurrent(status) {
+  const page = currentPage();
+  if (!page?.boxes?.length) return;
+  const sfxMode = state.project?.sfxMode || 'translate';
+  let box = state.selectedBoxId ? page.boxes.find((b) => b.id === state.selectedBoxId) : null;
+  if (!box) {
+    const info = pageReviewInfo(page, sfxMode);
+    if (!info.firstIssueId) {
+      showToast('本页没有待复核的气泡', 'success', 2200);
+      return;
+    }
+    box = selectBoxById(info.firstIssueId, { center: true });
+  }
+  if (!box) return;
+  if (status === 'proofread' && !(box.translatedText || '').trim()) {
+    showToast('此框还没有译文：先补译文，或按 Q 标为「存疑」', 'error', 2600);
+    return;
+  }
+  applyBoxesStatus(page, [box.id], status, status === 'proofread' ? '标记已校' : '标记存疑');
+  const ids = reviewBoxIds(page, sfxMode);
+  if (!ids.length) {
+    showToast('本页复核完成', 'success', 2200);
+    return;
+  }
+  const boxes = page.boxes;
+  const fromIdx = boxes.findIndex((b) => b.id === box.id);
+  let nextId = null;
+  for (let i = 1; i <= boxes.length; i++) {
+    const cand = boxes[(fromIdx + i + boxes.length) % boxes.length];
+    if (ids.includes(cand.id)) { nextId = cand.id; break; }
+  }
+  if (!nextId) nextId = ids[0];
+  if (nextId !== box.id) selectBoxById(nextId, { center: true });
+}
+
+/** 接受本页：所有已有译文、非拟声保留、尚未已校的气泡 → 已校。 */
+function acceptPageTranslations() {
+  const page = currentPage();
+  if (!page?.boxes?.length) {
+    showToast('本页还没有气泡框', 'error');
+    return;
+  }
+  const sfxMode = state.project?.sfxMode || 'translate';
+  const ids = page.boxes
+    .filter((b) => !isSfxKept(b) && (b.translatedText || '').trim() && (b.status || 'pending') !== 'proofread')
+    .map((b) => b.id);
+  const n = applyBoxesStatus(page, ids, 'proofread', '接受本页译文');
+  if (!n) {
+    showToast('本页没有待接受的气泡（需要已有译文）', 'info', 2600);
+    return;
+  }
+  const remain = (state.project?.pages || []).filter((p) => pageReviewInfo(p, sfxMode).total > 0).length;
+  showToast(`已接受本页 ${n} 个气泡为「已校」${remain ? `，队列还有 ${remain} 页待复核` : '，全部页面已复核'}`, 'success', 3600);
+}
+
+/** 键盘 J / K：按阅读顺序切换上一框 / 下一框。 */
+function stepSelectedBox(delta) {
+  const page = currentPage();
+  const boxes = page?.boxes || [];
+  if (!boxes.length) return;
+  const idx = boxes.findIndex((b) => b.id === state.selectedBoxId);
+  const next = idx < 0 ? (delta > 0 ? 0 : boxes.length - 1) : (idx + delta + boxes.length) % boxes.length;
+  selectBoxById(boxes[next].id, { center: true });
+}
+
+/** 待复核筛选下从队列点进页面：自动定位到第一个问题框（优先存疑）。 */
+function focusFirstIssueBox(page) {
+  if (!page) return;
+  const info = pageReviewInfo(page, state.project?.sfxMode || 'translate');
+  const target = info.firstIssueId || page.boxes?.[0]?.id;
+  if (target) selectBoxById(target, { center: true });
+}
+
 // -------------------- Event Binding --------------------
 function bindEvents() {
   // Tabs
@@ -1090,8 +1207,9 @@ function bindEvents() {
       return;
     }
     const chip = e.target.closest('[data-page-id]');
-    if (chip && chip.dataset.pageId !== state.pageId) {
-      selectPage(chip.dataset.pageId);
+    if (chip) {
+      if (chip.dataset.pageId !== state.pageId) await selectPage(chip.dataset.pageId);
+      if (state.pageQueueFilter === 'review') focusFirstIssueBox(currentPage());
     }
   });
 
@@ -1253,6 +1371,16 @@ function bindEvents() {
     renderBoxList(els);
   });
 
+  // M2 复核：待复核队列筛选 + 接受本页
+  els.pageQueueFilter.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-page-filter]');
+    if (!chip) return;
+    state.pageQueueFilter = chip.dataset.pageFilter === 'review' ? 'review' : 'all';
+    els.pageQueueFilter.querySelectorAll('[data-page-filter]').forEach((c) => c.classList.toggle('active', c === chip));
+    renderPageList(els);
+  });
+  els.acceptPageBtn.addEventListener('click', acceptPageTranslations);
+
   els.sortBoxesBtn.addEventListener('click', () => {
     const page = currentPage();
     if (!page?.boxes.length) return;
@@ -1368,12 +1496,14 @@ function bindEvents() {
     if (field === 'status') {
       card.dataset.status = box.status;
       canvas.requestOverlay();
+      renderPageList(els);
     } else if (field === 'translatedText') {
       if (box.status === 'pending' && box.translatedText.trim()) {
         box.status = 'draft';
         card.dataset.status = 'draft';
         const sel = card.querySelector('select[data-field="status"]');
         if (sel) sel.value = 'draft';
+        renderPageList(els);
       }
       canvas.requestComposite();
     }
@@ -1384,6 +1514,12 @@ function bindEvents() {
 
   // Ctrl+Enter in translation textarea -> Proofread & Jump to Next Bubble
   els.boxList.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && (e.target.classList.contains('dst') || e.target.classList.contains('src'))) {
+      e.preventDefault();
+      e.target.blur();
+      setStatus('已退出编辑：J/K 切换气泡，A 接受并跳下一框，Q 标存疑，Shift+A 接受本页');
+      return;
+    }
     if (!(e.ctrlKey || e.metaKey) || e.key !== 'Enter') return;
     const card = e.target.closest('[data-box-id]');
     if (!card || !e.target.classList.contains('dst')) return;
@@ -1398,6 +1534,7 @@ function bindEvents() {
     if (sel) sel.value = 'proofread';
     markDirty();
     renderPipeline();
+    renderPageList(els);
 
     const nextBox = page.boxes[idx + 1] || page.boxes[0];
     if (nextBox) {
@@ -1708,6 +1845,14 @@ function bindEvents() {
           els.brushSizeInput.value = String(next);
           els.brushSizeVal.textContent = String(next);
           canvas.requestOverlay();
+          return;
+        }
+        if (k === 'j' || k === 'k') { e.preventDefault(); stepSelectedBox(k === 'j' ? 1 : -1); return; }
+        if (k === 'q') { e.preventDefault(); reviewMarkCurrent('question'); return; }
+        if (k === 'a') {
+          e.preventDefault();
+          if (e.shiftKey) acceptPageTranslations();
+          else reviewMarkCurrent('proofread');
           return;
         }
         if (k === '0') { canvas.fitZoom(); return; }

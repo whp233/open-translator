@@ -367,6 +367,10 @@ svg.ico {
 .queue-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 2px 0; font-size: 11px; color: var(--muted); }
 .queue-foot strong { color: var(--ink); font-family: var(--font-mono); }
 .queue-hint { font-size: 10px; }
+.queue-filter { margin: 0 2px 8px; }
+.queue-filter .filter-chip { padding: 3px 9px; font-size: 11px; }
+.queue-filter .filter-chip span { font-family: var(--font-mono); font-size: 10px; opacity: .85; }
+.page-issues { font-size: 10px; color: var(--s-ask); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .pipeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .pipeline.no-page { opacity: .5; pointer-events: none; }

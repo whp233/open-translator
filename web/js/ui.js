@@ -1,5 +1,6 @@
 import { escapeHtml } from './api.js';
 import { state, currentPage, currentBox, STAGE_KEYS, stageStatus } from './state.js';
+import { pageReviewInfo } from './page-status.js';
 import { resolveBoxStyle } from './typeset.js';
 
 export function showToast(msg, tone = 'info', durationMs = 3200) {
@@ -84,16 +85,37 @@ export function showModalInput({ title = '输入', message = '', defaultValue = 
 
 export function renderPageList(els) {
   const pages = state.project?.pages || [];
+  const sfxMode = state.project?.sfxMode || 'translate';
+  const infoById = new Map(pages.map((p) => [p.id, pageReviewInfo(p, sfxMode)]));
   els.pageCount.textContent = String(pages.length);
+  if (els.reviewPageCount) {
+    els.reviewPageCount.textContent = String(pages.filter((p) => infoById.get(p.id).total > 0).length);
+  }
   if (!pages.length) {
     els.pageList.innerHTML = '<li class="page-queue-empty"><span>还没有页面</span><small>点击右上角「导入」或拖入图片</small></li>';
     return;
   }
-  els.pageList.innerHTML = pages
-    .map((p, idx) => {
+  const visible = state.pageQueueFilter === 'review'
+    ? pages.filter((p) => infoById.get(p.id).total > 0)
+    : pages;
+  if (!visible.length) {
+    els.pageList.innerHTML = '<li class="page-queue-empty"><span>所有页面都已复核</span><small>没有存疑、未译或待校气泡</small></li>';
+    return;
+  }
+  els.pageList.innerHTML = visible
+    .map((p) => {
+      const idx = pages.indexOf(p);
       const st = stageStatus(p);
+      const info = infoById.get(p.id);
       const dots = STAGE_KEYS.map((k) => `<i class="${st[k].done ? 'on' : ''}" title="${STAGE_LABEL[k]}"></i>`).join('');
       const thumbUrl = `/api/projects/${state.project.id}/files/raw/${encodeURIComponent(p.rawFile)}`;
+      const issueParts = [];
+      if (info.question) issueParts.push(`存疑 ${info.question}`);
+      if (info.untranslated) issueParts.push(`未译 ${info.untranslated}`);
+      if (info.unproofread) issueParts.push(`待校 ${info.unproofread}`);
+      const issues = issueParts.length
+        ? `<span class="page-issues" title="还需人工处理：${issueParts.join('，')}">${issueParts.join(' · ')}</span>`
+        : '';
       return `<li class="page-chip ${p.id === state.pageId ? 'active' : ''}" data-page-id="${p.id}" title="${escapeHtml(p.originalFilename)}">
         <div class="page-thumb-wrap">
           <img class="page-thumb" src="${thumbUrl}" loading="lazy" alt="P${idx + 1}" />
@@ -102,7 +124,7 @@ export function renderPageList(els) {
         <div class="page-meta">
           <div class="page-title-row"><b>P${idx + 1}</b><span class="dots">${dots}</span></div>
           <span class="page-name">${escapeHtml(p.originalFilename)}</span>
-          <span class="page-state">${pagesStateText(st)}</span>
+          <span class="page-state">${pagesStateText(st)}</span>${issues}
         </div>
         <button class="page-del-btn" data-del-page="${p.id}" title="移除此页" aria-label="删除 P${idx + 1}">✕</button>
       </li>`;

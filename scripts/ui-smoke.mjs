@@ -55,6 +55,45 @@ await page.locator('.tab-btn[data-tab="glossary"]').click();
 await page.waitForTimeout(200);
 check('术语表列表渲染', await page.locator('#glossaryList .glossary-item').count() === 3);
 
+// M2 复核体验：待复核筛选 / 键盘判定 / 接受本页
+await page.locator('#pageList .page-chip').nth(0).click();
+await page.waitForTimeout(700);
+await page.locator('.tab-btn[data-tab="translate"]').click();
+await page.waitForTimeout(150);
+check('队列含「待复核」筛选', await page.locator('#pageQueueFilter [data-page-filter="review"]').isVisible());
+const reviewCountBefore = await page.locator('#reviewPageCount').textContent();
+check('待复核页数已计算', Number(reviewCountBefore) >= 1, `待复核 ${reviewCountBefore} 页`);
+await page.locator('#pageQueueFilter [data-page-filter="review"]').click();
+await page.waitForTimeout(200);
+const visibleReview = await page.locator('#pageList .page-chip').count();
+check('待复核筛选只保留有问题的页', visibleReview >= 1 && visibleReview <= 3, `显示 ${visibleReview} 页`);
+await page.locator('#pageQueueFilter [data-page-filter="all"]').click();
+await page.waitForTimeout(150);
+
+await page.locator('.box-card').first().locator('.box-num').click();
+await page.waitForTimeout(150);
+await page.keyboard.press('q');
+await page.waitForTimeout(220);
+check('键盘 Q 标记「存疑」', (await page.locator('.box-card').first().getAttribute('data-status')) === 'question');
+const acceptTargetId = await page.locator('.box-card.active').getAttribute('data-box-id');
+await page.keyboard.press('a');
+await page.waitForTimeout(220);
+const acceptedStatus = await page.locator(`.box-card[data-box-id="${acceptTargetId}"]`).getAttribute('data-status');
+check('键盘 A 接受当前框为「已校」并跳下一框', acceptedStatus === 'proofread');
+await page.locator('#acceptPageBtn').click();
+await page.waitForTimeout(1250); // 等 markDirty 的 900ms 自动保存落盘
+const reviewAfter = await page.evaluate(async () => {
+  const list = await fetch('/api/projects').then((r) => r.json());
+  const pid = list.projects.find((p) => p.name.includes('样张'))?.id;
+  const data = await fetch('/api/projects/' + pid).then((r) => r.json());
+  const page = data.project.pages[0];
+  const sfxKeep = (data.project.sfxMode || 'translate') === 'keep';
+  const kept = (b) => (b.sfxMode || 'inherit') === 'keep' || ((b.sfxMode || 'inherit') === 'inherit' && sfxKeep);
+  const pending = page.boxes.filter((b) => !kept(b) && (b.translatedText || '').trim() && (b.status || 'pending') !== 'proofread');
+  return { boxes: page.boxes.length, pending: pending.length };
+});
+check('接受本页：有译文的框全部标为已校', reviewAfter.pending === 0, `剩余 ${reviewAfter.pending}/${reviewAfter.boxes}`);
+
 // settings
 await page.locator('#settingsBtn').click();
 await page.waitForTimeout(250);

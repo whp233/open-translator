@@ -123,9 +123,9 @@
 - 真实本子测试数据（解压页、裁图、OCR 原始 JSON、临时脚本）测完已删除，原始记录未入库，无法复查。
 
 **已实测（无需 Key）**
-- `npm test`：37 项全过（含默认不拼版、拼版需 `batch:true`、段落数不符退回、空白跳过、缓存/force/手改失效、文字紧裁/并块/分段工具、截断保护后补 1 次重试、无对白页阶段状态与检测接口持久化）。
+- `npm test`：40 项全过（含默认不拼版、拼版需 `batch:true`、段落数不符退回、空白跳过、缓存/force/手改失效、文字紧裁/并块/分段工具、截断保护后补 1 次重试、无对白页/复核队列阶段状态与检测接口持久化）。
 - 视觉节点 CTD 模型（`worker/models/comictextdetector.pt.onnx`，94MB，`worker/models/*.onnx` 已 gitignore）在 8 页真实本子上跑通检测+裁图，检测 29 框；LaMa 未下载，修图未测。
-- `npm run verify:m0` 指标无回退；无头 Chromium 界面冒烟 `scripts/ui-smoke.mjs` 15/15 通过、0 报错。
+- `npm run verify:m0` 指标无回退；无头 Chromium 界面冒烟 `scripts/ui-smoke.mjs` 21/21 通过、0 报错。
 
 **未实测 / 待确认**
 - 无对白页标记（ADR-14）已实现并有单测/接口测试（检测 0 框 → `noText:true`；有框后取消；阶段状态视为跳过）；但批量处理整条链在真实本子上没有重跑验证（真实本子测试数据已删）。
@@ -144,5 +144,5 @@
 - `src/ocr/deepseek-ocr.js`：请求/重试/超时、`ocrBatchSheet`（固定 `text_recognition`）、`ocrSingleImage` 复读/截断保护（返回 `guardTripped`）、`cleanOcrText`
 - `src/server.js`：`POST /api/ocr-bubbles`（`batch: true` 才开启拼版），返回 `stats`
 - `web/app.js` / `web/index.html`：设置里「批量拼版 OCR（实验）」开关（默认关）
-- `web/js/page-status.js`：页面阶段状态纯函数（无对白页、拟声保留、四阶段完成度），`web/js/state.js` 与 `web/js/ui.js` 共用
-- `test/ocr-batch.test.js`、`test/ocr-pipeline.test.js`、`test/page-status.test.js`、`test/p0-safety.test.js`：37 项单测与模拟云端端到端
+- `web/js/page-status.js`：页面阶段状态（无对白页、拟声保留、四阶段完成度）+ 复核信息（存疑/未译/待校计数、问题框顺序）纯函数，`web/js/state.js` 与 `web/js/ui.js` 共用
+- `test/ocr-batch.test.js`、`test/ocr-pipeline.test.js`、`test/page-status.test.js`、`test/p0-safety.test.js`：40 项单测与模拟云端端到端

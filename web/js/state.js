@@ -57,6 +57,7 @@ export const state = {
   selectedBoxId: null,
   hoverBoxId: null,
   statusFilter: 'all',
+  pageQueueFilter: 'all', // all | review
   tool: 'select', // select | hand | draw | brush | clone | eraser
   eraseTarget: 'paint', // paint | auto
   cloneSrcMode: 'raw', // raw | composite

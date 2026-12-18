@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stageStatus, isNoTextPage } from '../web/js/page-status.js';
+import { stageStatus, isNoTextPage, pageReviewInfo, reviewBoxIds } from '../web/js/page-status.js';
 
 const STAGES = ['detect', 'ocr', 'inpaint', 'translate'];
 
@@ -64,4 +64,43 @@ test('拟声词设为保留时不计入翻译进度', () => {
   const st = stageStatus(page);
   assert.equal(st.translate.done, true);
   assert.equal(st.translate.meta, '1/1');
+});
+
+test('复核信息：存疑 / 未译 / 待校 计数，优先定位存疑框', () => {
+  const page = {
+    boxes: [
+      { id: 'a', status: 'proofread', originalText: 'あ', translatedText: '啊' },
+      { id: 'b', status: 'draft', originalText: 'い', translatedText: '伊' },
+      { id: 'c', status: 'pending', originalText: 'う', translatedText: '' },
+      { id: 'd', status: 'question', originalText: 'え', translatedText: '江' },
+      { id: 'e', status: 'pending', originalText: 'ゴ', translatedText: '', sfxMode: 'keep' },
+    ],
+  };
+  const info = pageReviewInfo(page);
+  assert.equal(info.question, 1);
+  assert.equal(info.untranslated, 1);
+  assert.equal(info.unproofread, 1);
+  assert.equal(info.total, 3);
+  assert.deepEqual(info.issueIds, ['b', 'c', 'd']);
+  assert.equal(info.firstIssueId, 'd');
+  assert.deepEqual(reviewBoxIds(page), ['b', 'c', 'd']);
+});
+
+test('复核信息：无问题页 total=0（已是已校或拟声保留）', () => {
+  const page = {
+    boxes: [
+      { id: 'a', status: 'proofread', originalText: 'あ', translatedText: '啊' },
+      { id: 'b', status: 'pending', originalText: 'ゴ', translatedText: '', sfxMode: 'keep' },
+    ],
+  };
+  const info = pageReviewInfo(page);
+  assert.equal(info.total, 0);
+  assert.equal(info.firstIssueId, null);
+  assert.deepEqual(reviewBoxIds(page), []);
+});
+
+test('复核信息：全工程 sfxMode=keep 时拟声框未译不算问题', () => {
+  const page = { boxes: [{ id: 'a', status: 'pending', originalText: 'ゴ', translatedText: '' }] };
+  assert.equal(pageReviewInfo(page, 'keep').total, 0);
+  assert.equal(pageReviewInfo(page, 'translate').total, 1);
 });
