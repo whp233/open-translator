@@ -319,17 +319,18 @@ history.onChange = () => {
   els.redoBtn.disabled = !history.canRedo();
 };
 
-async function refreshWorkerHealth(quiet = true) {
+async function refreshWorkerHealth(quiet = true, override = null) {
+  const cfg = override || state.settings;
   try {
-    const headers = state.settings.workerToken ? { 'x-worker-token': state.settings.workerToken } : undefined;
-    const info = await api(`/api/worker/health?url=${encodeURIComponent(state.settings.workerUrl)}`, { headers });
+    const headers = cfg.workerToken ? { 'x-worker-token': cfg.workerToken } : undefined;
+    const info = await api(`/api/worker/health?url=${encodeURIComponent(cfg.workerUrl || 'http://127.0.0.1:8765')}`, { headers });
     const ctd = info.models?.ctd ? 'CTD' : 'OpenCV';
     const lama = info.models?.lama ? 'LaMa' : 'Telea';
     const backend = info.executionProvider || (info.onnxruntime ? 'CPUExecutionProvider' : 'OpenCV fallback');
     const runtime = info.onnxruntime ? `ORT ${info.onnxruntime}` : '无 ONNX Runtime';
     const memoryMode = info.lowMemMode ? '低内存模式' : '常规内存';
     const rtt = Number.isFinite(info.roundTripMs) ? `延迟 ${info.roundTripMs}ms` : '';
-    const authHint = info.authRequired ? (state.settings.workerToken ? '已配对' : '需填写配对码') : '免密';
+    const authHint = info.authRequired ? (cfg.workerToken ? '已配对' : '需填写配对码') : '免密';
     els.workerBadge.dataset.online = 'true';
     els.workerBadge.querySelector('.label').textContent = `${ctd}+${lama}`;
     els.workerStatusBox.textContent = `连接成功 (${info.machine || info.platform || 'unknown'}) | ${runtime} | ${backend} | ${memoryMode} | ${authHint}${rtt ? ' | ' + rtt : ''} | CTD: ${info.models?.ctd ? '已就绪' : 'OpenCV兜底'} | LaMa: ${info.models?.lama ? info.models.lamaFile : 'Telea兜底'}`;
@@ -427,7 +428,7 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
   if (askOverwrite && page.boxes.some((b) => (b.translatedText || '').trim())) {
     const ok = await showModalConfirm({
       title: '重新切框确认',
-      message: '重新切框将替换本页现有的气泡框与译文内容，确定继续吗？',
+      message: '重新切框将替换本页现有的气泡框与译文内容（若未检测到气泡，会自动保留原框与译文），确定继续吗？',
       confirmText: '重新切框',
       danger: true,
     });
@@ -451,18 +452,29 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
         denoiseScreentone: Boolean(state.settings.detectDenoise),
       }),
     });
-    page.boxes = res.page?.boxes || res.boxes || [];
+    const detectedBoxes = res.page?.boxes || res.boxes || [];
+    // P0 数据丢失保护：检测 0 框时保留原框与译文，并确保磁盘状态没有被空框覆盖
+    const preserved = Boolean(res.preserved) || (detectedBoxes.length === 0 && page.boxes.length > 0);
+    if (!preserved) page.boxes = detectedBoxes;
     page.maskFile = res.page?.maskFile || page.maskFile;
     if (page.id === state.pageId) {
-      history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'CTD 切框' });
+      if (!preserved) {
+        history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'CTD 切框' });
+      }
       maskCtx.clearRect(0, 0, state.maskCanvas.width, state.maskCanvas.height);
       await canvas.loadLayerIfExists(page.maskFile, 'mask', maskCtx);
       canvas.requestComposite();
       renderBoxList(els);
     }
+    if (preserved) {
+      await saveProjectNow({ silent: true });
+      showToast('CTD 未检测到气泡，已保留本页原有气泡与译文', 'info', 4500);
+      setStatus('切框完成：未检测到新气泡，已保留原有框');
+    } else {
+      const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
+      setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡`);
+    }
     renderPageList(els);
-    const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
-    setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡`);
     return true;
   } catch (err) {
     showToast(`切框失败: ${err.message}`, 'error');
@@ -577,7 +589,6 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
     if (res.partial && res.inpaintDataUrl && page.id === state.pageId) {
       const patchImg = await loadImage(res.inpaintDataUrl);
       const W = state.autoCanvas.width, H = state.autoCanvas.height;
-      const before = autoCtx.getImageData(0, 0, W, H);
       for (const bid of targetIds) {
         const box = page.boxes.find((b) => b.id === bid);
         if (!box) continue;
@@ -585,15 +596,11 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
         const by = Math.max(0, Math.floor(box.y * H) - 6);
         const bw = Math.min(W - bx, Math.ceil(box.w * W) + 12);
         const bh = Math.min(H - by, Math.ceil(box.h * H) + 12);
+        // P0 内存保护：只备份补丁矩形，不再为单框修补复制整页 ImageData
+        const before = autoCtx.getImageData(bx, by, bw, bh);
         autoCtx.drawImage(patchImg, bx, by, bw, bh, bx, by, bw, bh);
         const after = autoCtx.getImageData(bx, by, bw, bh);
-        const beforePatch = new ImageData(bw, bh);
-        for (let y = 0; y < bh; y++) {
-          const srcOff = ((by + y) * W + bx) * 4;
-          const dstOff = y * bw * 4;
-          beforePatch.data.set(before.data.subarray(srcOff, srcOff + bw * 4), dstOff);
-        }
-        history.push({ type: 'layer', layer: 'auto', rect: { x: bx, y: by, w: bw, h: bh }, before: beforePatch, after, label: '单框 AI 修补' });
+        history.push({ type: 'layer', layer: 'auto', rect: { x: bx, y: by, w: bw, h: bh }, before, after, label: '单框 AI 修补' });
       }
       state.dirtyAuto = true;
       canvas.requestComposite();
@@ -602,7 +609,7 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
       return true;
     }
 
-    page.autoInpaintFile = res.autoInpaintFile;
+    if (res.autoInpaintFile) page.autoInpaintFile = res.autoInpaintFile;
     if (page.id === state.pageId) {
       autoCtx.clearRect(0, 0, state.autoCanvas.width, state.autoCanvas.height);
       await canvas.loadLayerIfExists(page.autoInpaintFile, 'auto', autoCtx);
@@ -1450,11 +1457,14 @@ function bindEvents() {
     els.workerStatusBox.textContent = '已填入本机/USB 地址，点击「测试连接并测速」验证。';
   });
   els.testWorkerBtn.addEventListener('click', async () => {
-    state.settings.workerUrl = els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765';
-    state.settings.workerToken = els.workerTokenInput.value.trim();
-    state.settings.inpaintWorkerUrl = els.inpaintWorkerUrlInput.value.trim();
+    // 测试连接只读表单值，不污染已保存的节点配置（只有点「保存设置」才落盘）
+    const probe = {
+      workerUrl: els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765',
+      workerToken: els.workerTokenInput.value.trim(),
+      inpaintWorkerUrl: els.inpaintWorkerUrlInput.value.trim(),
+    };
     els.workerStatusBox.textContent = '正在检测视觉节点...';
-    await refreshWorkerHealth(false);
+    await refreshWorkerHealth(false, probe);
   });
 
   els.settingsBtn.addEventListener('click', () => els.settingsDialog.showModal());

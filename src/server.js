@@ -128,15 +128,18 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
           const savedMask = await store.saveLayerPng(body.projectId, page.id, 'mask', detected.maskDataUrl);
           maskFile = savedMask.maskFile;
         }
+        const detectedBoxes = Array.isArray(detected.boxes) ? detected.boxes : [];
+        // P0 数据丢失保护：CTD 返回 0 框时保留原有气泡与译文（常见于封面/纯拟声页）
+        const preserved = detectedBoxes.length === 0 && (page.boxes || []).length > 0;
         const savedProj = await store.updateProject(body.projectId, (proj) => {
           const p = proj.pages.find((item) => item.id === body.pageId);
           if (p) {
-            p.boxes = detected.boxes || [];
+            if (!preserved) p.boxes = detectedBoxes;
             if (maskFile) p.maskFile = maskFile;
           }
         });
         const updatedPage = savedProj.pages.find((item) => item.id === body.pageId);
-        return sendJson(res, 200, { ...detected, page: updatedPage });
+        return sendJson(res, 200, { ...detected, boxes: updatedPage?.boxes || detectedBoxes, preserved, page: updatedPage });
       }
 
       if (method === 'POST' && path === '/api/worker/inpaint') {
