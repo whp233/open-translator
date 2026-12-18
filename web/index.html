@@ -22,9 +22,9 @@
       <span class="vdivider" aria-hidden="true"></span>
       <div class="project-switcher">
         <select id="projectSelect" title="切换漫画工程" aria-label="当前工程"></select>
-        <button id="newProjectBtn" class="icon-btn soft" data-icon="plus" title="新建工程" aria-label="新建工程"></button>
+        <button id="newProjectBtn" class="icon-btn" data-icon="plus" title="新建工程" aria-label="新建工程"></button>
         <details class="pop" id="projectMenuPop">
-          <summary class="icon-btn soft" title="工程管理" aria-label="工程管理" data-icon="dots"></summary>
+          <summary class="icon-btn" title="工程管理" aria-label="工程管理" data-icon="dots"></summary>
           <div class="pop-panel">
             <button id="renameProjectBtn" class="ghost" data-icon="edit">重命名当前工程…</button>
             <button id="exportScriptBtn" class="ghost" data-icon="download">导出台本 JSON</button>
@@ -36,7 +36,17 @@
       </div>
     </div>
 
-    <div class="appbar-center">
+    <div class="appbar-right">
+      <button id="apiHintBtn" class="status-pill warn hidden" title="尚未配置 DeepSeek API Key，点击前往设置">
+        <span class="dot"></span><span>配置 API Key</span>
+      </button>
+      <button id="workerBadge" class="status-pill" data-online="unknown" title="视觉节点连接状态（点击刷新）">
+        <span class="dot"></span><span class="label">视觉节点</span>
+      </button>
+      <button id="saveProjectBtn" class="status-pill save-pill" data-state="saved" title="自动保存；Ctrl+S 立即保存">
+        <span class="dot"></span><span class="label">已保存</span>
+      </button>
+      <span class="vdivider" aria-hidden="true"></span>
       <div class="split-btn">
         <button id="runAllBtn" class="primary" data-icon="play" title="从本页尚未完成的步骤开始依次执行">处理本页</button>
         <details class="pop" id="batchPop">
@@ -55,18 +65,6 @@
           <button id="exportAllZipBtn" class="ghost" data-icon="archive">批量导出全部页 (ZIP)</button>
         </div>
       </details>
-    </div>
-
-    <div class="appbar-right">
-      <button id="apiHintBtn" class="status-pill warn hidden" title="尚未配置 DeepSeek API Key，点击前往设置">
-        <span class="dot"></span><span>配置 API Key</span>
-      </button>
-      <button id="workerBadge" class="status-pill" data-online="unknown" title="视觉节点连接状态（点击刷新）">
-        <span class="dot"></span><span class="label">视觉节点</span>
-      </button>
-      <button id="saveProjectBtn" class="status-pill save-pill" data-state="saved" title="自动保存；Ctrl+S 立即保存">
-        <span class="dot"></span><span class="label">已保存</span>
-      </button>
       <span class="vdivider" aria-hidden="true"></span>
       <button id="themeBtn" class="icon-btn" data-icon="theme" title="切换深浅主题" aria-label="切换深浅主题"></button>
       <button id="helpBtn" class="icon-btn" data-icon="help" title="快捷键速查 (?)" aria-label="快捷键速查"></button>
@@ -75,29 +73,29 @@
   </header>
 
   <main class="workspace" id="mainStage">
-    <aside class="sidebar" aria-label="页面队列与本页流程">
-      <section class="side-section queue-section">
-        <div class="side-head">
-          <div>
-            <h2>页面队列</h2>
-            <p class="side-sub">按文件名自然顺序</p>
-          </div>
-          <label class="btn small" for="imageUploadInput" data-icon="plus" title="可多选，也可直接把图片拖进画布">导入</label>
+    <aside class="sidebar" aria-label="页面队列">
+      <div class="side-head">
+        <div class="side-title">
+          <h2>页面队列</h2>
+          <span class="count-pill"><strong id="pageCount">0</strong> 页</span>
         </div>
-        <div class="filter-chips queue-filter" id="pageQueueFilter" role="group" aria-label="页面队列筛选">
-          <button class="filter-chip active" data-page-filter="all">全部</button>
-          <button class="filter-chip" data-page-filter="review" title="只显示还有存疑 / 未译 / 待校气泡的页面">待复核 <span id="reviewPageCount">0</span></button>
-        </div>
-        <ul id="pageList" class="page-queue" aria-label="页面列表"></ul>
-        <div class="queue-foot"><span>共 <strong id="pageCount">0</strong> 页</span><span class="queue-hint">拖入图片即可追加</span></div>
-      </section>
+        <label class="btn small" for="imageUploadInput" data-icon="plus" title="可多选，也可直接把图片拖进画布">导入</label>
+      </div>
+      <div class="filter-chips queue-filter" id="pageQueueFilter" role="group" aria-label="页面队列筛选">
+        <button class="filter-chip active" data-page-filter="all">全部</button>
+        <button class="filter-chip" data-page-filter="review" title="只显示还有存疑 / 未译 / 待校气泡的页面">待复核 <span id="reviewPageCount">0</span></button>
+      </div>
+      <ul id="pageList" class="page-queue" aria-label="页面列表"></ul>
+      <div class="queue-foot">
+        <span>拖入图片即可追加</span>
+        <span class="queue-hint">按文件名自然排序</span>
+      </div>
+    </aside>
 
-      <section class="side-section flow-section">
-        <div class="side-head">
-          <div>
-            <h2>本页流程</h2>
-            <p class="side-sub">点击任意一步单独执行</p>
-          </div>
+    <section class="stage">
+      <div class="stage-head">
+        <div class="stage-title">
+          <strong id="stagePageTitle">未选择页面</strong>
         </div>
         <ol class="pipeline no-page" id="pipeline" aria-label="汉化流程">
           <li data-stage="detect">
@@ -107,7 +105,7 @@
             </button>
           </li>
           <li data-stage="ocr">
-            <button id="collageOcrBtn" title="批量拼版云端识别：同页气泡裁图裁到文字后单列拼成一张（每张计 1 页），段落数不符自动退回逐泡；节点离线时回退拼图">
+            <button id="collageOcrBtn" title="云端 OCR 识字：默认逐泡识别；可在设置里开启实验性批量拼版">
               <span class="step-index"><i>2</i><span class="step-check" aria-hidden="true"></span></span>
               <span class="step-body"><b>识字</b><small></small></span>
             </button>
@@ -125,67 +123,80 @@
             </button>
           </li>
         </ol>
-        <p class="flow-tip">白泡在浏览器里直接填白（零传输）；纹理与复杂网点才需要视觉节点。</p>
-      </section>
-    </aside>
+        <div class="view-bar">
+          <details class="pop" id="layersPop">
+            <summary class="btn ghost small" data-icon="layers" title="显示 / 隐藏图层">图层</summary>
+            <div class="pop-panel wide">
+              <p class="pop-title">显示图层</p>
+              <label><input type="checkbox" id="toggleAuto" checked /> AI 修补层</label>
+              <label><input type="checkbox" id="togglePaint" checked /> 人工精修层</label>
+              <label><input type="checkbox" id="toggleMask" /> 文字像素掩码</label>
+              <label><input type="checkbox" id="toggleTypeset" checked /> 嵌字预览</label>
+              <label><input type="checkbox" id="toggleBoxes" checked /> 气泡框与序号</label>
+            </div>
+          </details>
+        </div>
+      </div>
 
-    <section class="stage">
-      <div class="stage-chrome">
-        <div class="chrome-top">
-          <nav class="tool-dock" id="toolGrid" aria-label="画布工具">
-            <button class="tool-btn active" data-tool="select" title="选择 / 移动 / 缩放气泡 (V)">
-              <span class="t-ico" data-icon="select"></span><span class="t-label">选择</span><kbd>V</kbd>
-            </button>
-            <button class="tool-btn" data-tool="hand" title="抓手平移画布 (H) — 任何工具下按住空格也可拖动">
-              <span class="t-ico" data-icon="hand"></span><span class="t-label">抓手</span><kbd>H</kbd>
-            </button>
-            <button class="tool-btn" data-tool="draw" title="手动画气泡框 (R)">
-              <span class="t-ico" data-icon="draw"></span><span class="t-label">画框</span><kbd>R</kbd>
-            </button>
-            <span class="dock-sep" aria-hidden="true"></span>
-            <button class="tool-btn" data-tool="brush" title="涂白/修补笔刷 (B)，Alt+点击吸色">
-              <span class="t-ico" data-icon="brush"></span><span class="t-label">笔刷</span><kbd>B</kbd>
-            </button>
-            <button class="tool-btn" data-tool="clone" title="仿制图章 (S)：Alt+点击取样修补网点">
-              <span class="t-ico" data-icon="clone"></span><span class="t-label">图章</span><kbd>S</kbd>
-            </button>
-            <button class="tool-btn" data-tool="eraser" title="橡皮擦 (E)：擦除精修层或 AI 修补层">
-              <span class="t-ico" data-icon="eraser"></span><span class="t-label">橡皮</span><kbd>E</kbd>
-            </button>
-            <span class="dock-sep" aria-hidden="true"></span>
-            <button id="undoBtn" class="tool-btn" title="撤销 (Ctrl+Z)" disabled>
-              <span class="t-ico" data-icon="undo"></span><span class="t-label">撤销</span>
-            </button>
-            <button id="redoBtn" class="tool-btn" title="重做 (Ctrl+Shift+Z)" disabled>
-              <span class="t-ico" data-icon="redo"></span><span class="t-label">重做</span>
-            </button>
-            <span class="dock-sep mobile-hide" aria-hidden="true"></span>
-            <button id="compareRawBtn" class="tool-btn compare-btn" title="原图对比 (按住或切换 \ 键)">
-              <span class="t-ico" data-icon="compare"></span><span class="t-label">对比</span><kbd>\</kbd>
-            </button>
-          </nav>
+      <div id="canvasViewport" class="canvas-viewport">
+        <nav class="tool-dock" id="toolGrid" aria-label="画布工具">
+          <button class="tool-btn active" data-tool="select" title="选择 / 移动 / 缩放气泡 (V)">
+            <span class="t-ico" data-icon="select"></span><span class="t-label">选择</span>
+          </button>
+          <button class="tool-btn" data-tool="hand" title="抓手平移画布 (H) — 任何工具下按住空格也可拖动">
+            <span class="t-ico" data-icon="hand"></span><span class="t-label">抓手</span>
+          </button>
+          <button class="tool-btn" data-tool="draw" title="手动画气泡框 (R)">
+            <span class="t-ico" data-icon="draw"></span><span class="t-label">画框</span>
+          </button>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <button class="tool-btn" data-tool="brush" title="涂白 / 修补笔刷 (B)，Alt+点击吸色">
+            <span class="t-ico" data-icon="brush"></span><span class="t-label">笔刷</span>
+          </button>
+          <button class="tool-btn" data-tool="clone" title="仿制图章 (S)：Alt+点击取样修补网点">
+            <span class="t-ico" data-icon="clone"></span><span class="t-label">图章</span>
+          </button>
+          <button class="tool-btn" data-tool="eraser" title="橡皮擦 (E)：擦除精修层或 AI 修补层">
+            <span class="t-ico" data-icon="eraser"></span><span class="t-label">橡皮</span>
+          </button>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <button id="undoBtn" class="tool-btn icon-only" title="撤销 (Ctrl+Z)" disabled>
+            <span class="t-ico" data-icon="undo"></span>
+          </button>
+          <button id="redoBtn" class="tool-btn icon-only" title="重做 (Ctrl+Shift+Z)" disabled>
+            <span class="t-ico" data-icon="redo"></span>
+          </button>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <button id="compareRawBtn" class="tool-btn compare-btn" title="原图对比 (按住或切换 \\ 键)">
+            <span class="t-ico" data-icon="compare"></span><span class="t-label">对比</span>
+          </button>
+        </nav>
 
-          <div class="view-bar">
-            <details class="pop" id="layersPop">
-              <summary class="btn ghost" data-icon="layers" title="显示 / 隐藏图层">图层</summary>
-              <div class="pop-panel wide">
-                <p class="pop-title">显示图层</p>
-                <label><input type="checkbox" id="toggleAuto" checked /> AI 修补层</label>
-                <label><input type="checkbox" id="togglePaint" checked /> 人工精修层</label>
-                <label><input type="checkbox" id="toggleMask" /> 文字像素掩码</label>
-                <label><input type="checkbox" id="toggleTypeset" checked /> 嵌字预览</label>
-                <label><input type="checkbox" id="toggleBoxes" checked /> 气泡框与序号</label>
-              </div>
-            </details>
+        <div id="rawPeekPill" class="raw-peek-pill hidden">原图对比中 · 松开 \\ 或再按恢复</div>
+        <div id="emptyHint" class="empty-hint">
+          <div class="empty-card">
+            <div class="empty-art" aria-hidden="true">
+              <svg viewBox="0 0 120 120" fill="none"><rect x="26" y="14" width="68" height="92" rx="6" fill="var(--surface)" stroke="currentColor" stroke-width="3"/><path d="M42 36c10-10 26-10 36 0v26c0 11-9 20-20 20s-20-9-20-20V36z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M50 46v10M60 42v18M70 46v10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M20 106h80" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+            </div>
+            <h2>拖入漫画页，开始第一话</h2>
+            <p>支持 JPG / PNG / WebP 批量导入，按文件名自然顺序排列。导入后可在左侧队列选页，顶部流程条逐步处理，或一键「处理本页」。</p>
+            <label class="btn primary" for="imageUploadInput" data-icon="image">选择漫画图片</label>
+            <span class="empty-sub">也可以直接把图片拖进这个区域</span>
           </div>
         </div>
+        <div id="canvasTransform" class="canvas-transform hidden">
+          <canvas id="compositeCanvas"></canvas>
+          <canvas id="overlayCanvas"></canvas>
+        </div>
+        <div id="canvasHud" class="canvas-hud hidden">
+          <span id="hudDim"></span>
+          <span class="hud-dot">·</span>
+          <span id="hudCoord">0, 0</span>
+        </div>
 
-        <div class="optbar">
+        <div class="context-bar">
           <div class="opts">
-            <span class="opt" id="selectHintText" data-for="select">拖动气泡框或 8 个控制点；双击气泡聚焦译文；空格 + 拖动平移</span>
-            <span class="opt" data-for="hand" hidden>拖动画布平移；Ctrl + 滚轮以光标为中心缩放</span>
-            <span class="opt" data-for="draw" hidden>在画布上拖出气泡框，自动按宽高比设竖 / 横排</span>
-
+            <span class="opt hint-opt" id="selectHintText" data-for="select">拖动气泡框或 8 个控制点 · 双击气泡聚焦译文 · 空格 + 拖动平移</span>
             <div class="opt quick-actions" data-for="select" id="selectQuickActions" hidden>
               <button id="selOcrBtn" class="btn small ghost" data-icon="scan" title="仅重识当前选中气泡">重识此框</button>
               <button id="selInpaintBtn" class="btn small ghost" data-icon="wand" title="仅对当前选中气泡执行局部修图">修补此框</button>
@@ -223,30 +234,7 @@
             </div>
           </div>
         </div>
-      </div>
 
-      <div id="canvasViewport" class="canvas-viewport">
-        <div id="rawPeekPill" class="raw-peek-pill hidden">原图对比中 · 松开 \ 或再按恢复</div>
-        <div id="emptyHint" class="empty-hint">
-          <div class="empty-card">
-            <div class="empty-art" aria-hidden="true">
-              <svg viewBox="0 0 120 120" fill="none"><rect x="26" y="14" width="68" height="92" rx="6" fill="var(--surface)" stroke="currentColor" stroke-width="3"/><path d="M42 36c10-10 26-10 36 0v26c0 11-9 20-20 20s-20-9-20-20V36z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M50 46v10M60 42v18M70 46v10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M20 106h80" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-            </div>
-            <h2>拖入漫画页，开始第一话</h2>
-            <p>支持 JPG / PNG / WebP 批量导入，按文件名自然顺序排列。导入后可在左侧流程里逐步处理，或一键「处理本页」。</p>
-            <label class="btn primary" for="imageUploadInput" data-icon="image">选择漫画图片</label>
-            <span class="empty-sub">也可以直接把图片拖进这个区域</span>
-          </div>
-        </div>
-        <div id="canvasTransform" class="canvas-transform hidden">
-          <canvas id="compositeCanvas"></canvas>
-          <canvas id="overlayCanvas"></canvas>
-        </div>
-        <div id="canvasHud" class="canvas-hud hidden">
-          <span id="hudDim"></span>
-          <span class="hud-dot">·</span>
-          <span id="hudCoord">0, 0</span>
-        </div>
         <div class="zoom-dock" aria-label="画布缩放">
           <button id="zoomOutBtn" class="icon-btn" title="缩小 (-)" aria-label="缩小">−</button>
           <button id="zoomLabel" class="zoom-value" title="重置为 100% (1)">100%</button>
@@ -269,11 +257,11 @@
           <div class="pane-row">
             <span id="boxSummary" class="pane-summary">暂无气泡</span>
             <div class="pane-actions">
-              <button id="acceptPageBtn" class="btn small ghost" data-icon="check" title="接受本页：把本页所有已有译文的气泡标为已校（Shift+A）">接受</button>
-              <button id="sortBoxesBtn" class="btn small ghost" data-icon="sort" title="按日漫阅读顺序（右上到左下）重排序号">重排</button>
-              <button id="autoFitFontsBtn" class="btn small ghost" data-icon="fit" title="按气泡面积自动适配全页字号">适字号</button>
+              <button id="acceptPageBtn" class="btn small accent-soft" data-icon="check" title="接受本页：把本页所有已有译文的气泡标为已校（Shift+A）">接受</button>
+              <button id="sortBoxesBtn" class="icon-btn small" data-icon="sort" title="按日漫阅读顺序（右上到左下）重排序号" aria-label="重排气泡顺序"></button>
+              <button id="autoFitFontsBtn" class="icon-btn small" data-icon="fit" title="按气泡面积自动适配全页字号" aria-label="自动适配字号"></button>
               <details class="pop" id="pageMorePop">
-                <summary class="icon-btn ghost" aria-label="更多页面操作" data-icon="dots"></summary>
+                <summary class="icon-btn small" aria-label="更多页面操作" data-icon="dots"></summary>
                 <div class="pop-panel">
                   <button id="reOcrEmptyBtn" class="ghost" data-icon="scan">补全空白原文气泡</button>
                   <button id="resetPageBtn" class="ghost danger" data-icon="reset">重置本页（归档到 .trash）…</button>
@@ -296,7 +284,7 @@
         <div id="typesetEmpty" class="empty-pane">在画布或「翻校」列表选中一个气泡，即可精细调整字体、颜色、描边、行距、对齐与旋转角度。</div>
         <div id="typesetForm" class="typeset-body hidden">
           <div class="pane-row typeset-head">
-            <div>
+            <div class="typeset-title">
               <span class="eyebrow">当前气泡</span>
               <strong id="tsBoxTitle">#1</strong>
             </div>
@@ -409,8 +397,6 @@
     </div>
     <div class="status-right">
       <span class="key-hint"><kbd>?</kbd> 快捷键</span>
-      <span class="key-hint"><kbd>空格</kbd> 拖动平移</span>
-      <span class="key-hint"><kbd>\</kbd> 原图对比</span>
     </div>
   </footer>
 
@@ -424,8 +410,18 @@
     <div class="dlg">
       <div class="dlg-head">
         <div><span class="eyebrow">工作台设置</span><h2>设置</h2></div>
-        <button id="closeSettingsBtn" class="icon-btn ghost" data-icon="close" aria-label="关闭"></button>
+        <button id="closeSettingsBtn" class="icon-btn" data-icon="close" aria-label="关闭"></button>
       </div>
+
+      <section class="dlg-section">
+        <h3>界面风格</h3>
+        <label class="field">工作台界面
+          <select id="uiStyleSelect">
+            <option value="studio">Studio（新版默认）</option>
+            <option value="classic">经典（Editorial 纸感）</option>
+          </select>
+        </label>
+      </section>
 
       <section class="dlg-section">
         <h3>云端 API</h3>
@@ -492,7 +488,7 @@
     <div class="dlg">
       <div class="dlg-head">
         <div><span class="eyebrow">检测参数</span><h2>CTD 切框与掩码</h2></div>
-        <button id="closeDetectParamsBtn" class="icon-btn ghost" data-icon="close" aria-label="关闭"></button>
+        <button id="closeDetectParamsBtn" class="icon-btn" data-icon="close" aria-label="关闭"></button>
       </div>
       <label class="field">置信度阈值 <small>越低越不易漏框，默认 0.38</small>
         <div class="range-row">
@@ -534,7 +530,7 @@
     <div class="dlg">
       <div class="dlg-head">
         <div><span class="eyebrow">速查</span><h2>键盘快捷键</h2></div>
-        <button id="closeHelpBtn" class="icon-btn ghost" data-icon="close" aria-label="关闭"></button>
+        <button id="closeHelpBtn" class="icon-btn" data-icon="close" aria-label="关闭"></button>
       </div>
       <div class="shortcut-grid">
         <kbd>V / H / R</kbd><span>选择框 / 抓手平移 / 手动画框</span>

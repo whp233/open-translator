@@ -154,6 +154,11 @@ export function updateBoxSummary(els) {
     : '暂无气泡';
 }
 
+export function formatBoxPreview(box) {
+  const txt = (box.translatedText || '').trim() || (box.originalText || '').trim();
+  return txt ? txt.replace(/\s+/g, ' ').slice(0, 80) : '（暂无译文）';
+}
+
 function statusOptions(st) {
   const opt = (v, cur, label) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${label}</option>`;
   return opt('pending', st, '待翻') + opt('draft', st, '初翻') + opt('question', st, '存疑') + opt('proofread', st, '已校');
@@ -169,7 +174,7 @@ export function renderBoxList(els) {
     : boxes.filter((b) => (b.status || 'pending') === state.statusFilter);
 
   if (boxes.length === 0) {
-    els.boxList.innerHTML = '<div class="empty-pane"><strong>本页还没有气泡框</strong><p>点击左侧「切框」自动检测，或按 <b>R</b> 在画布手动画框。</p></div>';
+    els.boxList.innerHTML = '<div class="empty-pane"><strong>本页还没有气泡框</strong><p>点击顶部「切框」自动检测，或按 <b>R</b> 在画布手动画框。</p></div>';
     return;
   }
   if (filtered.length === 0) {
@@ -178,6 +183,7 @@ export function renderBoxList(els) {
   }
 
   const presetLabel = { dialogue: '对话', thought: '独白', shout: '爆发', sfx: '拟声' };
+  const classic = document.documentElement.dataset.uiStyle === 'classic';
 
   els.boxList.innerHTML = filtered
     .map((b) => {
@@ -186,14 +192,16 @@ export function renderBoxList(els) {
       const pLabel = presetLabel[b.preset || 'dialogue'] || '对话';
       const fSize = b.fontSize || 22;
       const overflow = state.overflowBoxes?.has(b.id);
-      return `<article class="box-card ${b.id === state.selectedBoxId ? 'active' : ''}" data-box-id="${b.id}" data-status="${st}">
-        <header class="box-head">
-          <button class="box-num" data-action="focus-box" title="在画布居中查看 #${b.order}">#${b.order}</button>
+      const active = b.id === state.selectedBoxId;
+      const overflowBadge = overflow ? '<span class="overflow-badge" title="当前字号超出气泡框">溢出</span>' : '';
+      const head = `<header class="box-head">
+          <button class="box-num" data-action="focus-box" title="在画布居中查看 #${b.order}">#${b.order}</button>${classic ? '' : `
+          <div class="box-preview" aria-hidden="true">${escapeHtml(formatBoxPreview(b))}</div>`}
           <button class="box-meta-chip" data-action="open-typeset" title="点击进入「排版」精调样式">${dirLabel} · ${pLabel} · ${fSize}px</button>
-          ${overflow ? '<span class="overflow-badge" title="当前字号超出气泡框">溢出</span>' : ''}
+          ${overflowBadge}
           <select class="status-select" data-field="status" aria-label="校对状态">${statusOptions(st)}</select>
-        </header>
-        <label class="box-field">
+        </header>`;
+      const fields = `<label class="box-field">
           <span class="box-field-label">原文</span>
           <textarea class="src" rows="2" data-field="originalText" placeholder="日文原文（点「重识」或直接输入）">${escapeHtml(b.originalText || '')}</textarea>
         </label>
@@ -208,7 +216,17 @@ export function renderBoxList(els) {
             <button class="mini-act" data-action="retrans" title="结合上下文重翻此框">重翻</button>
             <button class="mini-act danger" data-action="delete" title="删除此框">删</button>
           </div>
-        </footer>
+        </footer>`;
+      return classic
+        ? `<article class="box-card ${active ? 'active' : ''}" data-box-id="${b.id}" data-status="${st}">
+        ${head}
+        ${fields}
+      </article>`
+        : `<article class="box-card ${active ? 'active' : ''}" data-box-id="${b.id}" data-status="${st}">
+        ${head}
+        <div class="box-editor">
+          ${fields}
+        </div>
       </article>`;
     })
     .join('');

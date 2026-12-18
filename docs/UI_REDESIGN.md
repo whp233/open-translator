@@ -1,4 +1,4 @@
-# 前端重构说明（2026-12-18）
+# 前端重构说明（2026-12-18 / 12-19）
 
 ## 为什么重构
 
@@ -30,8 +30,8 @@
 
 ## 验证
 
-- `node scripts/ui-smoke.mjs`（无头 Chromium，1440×900）：21 项全部通过，0 JS/console 错误，覆盖：首屏、页面队列、流程步骤、切页、选中气泡、排版表单、术语列表、待复核筛选、键盘判定（Q/A）、接受本页、设置弹窗、快捷键弹窗、主题切换、离线修图（白泡直填落盘）。
-- 截图：`docs/screenshots/workspace-light.png`、`workspace-dark.png`、`empty.png`、`settings.png`。
+- `node scripts/ui-smoke.mjs`（无头 Chromium，1440×900）：当前 24 项全部通过（含 2026-12-19 新增的经典主题 3 项），0 JS/console 错误，覆盖：首屏、页面队列、流程步骤、切页、选中气泡、排版表单、术语列表、待复核筛选、键盘判定（Q/A）、接受本页、设置弹窗、快捷键弹窗、主题切换、离线修图（白泡直填落盘）、经典主题加载。
+- 截图：`docs/screenshots/classic-light.png`、`classic-dark.png`（旧版）；新版见下方 Studio 主题说明。
 - 已知边界：移动端仅做断点降级（<1080px 隐藏侧栏，<820px 隐藏检查器），未做触屏专属布局；真实设备像素级走查待补。
 
 ## M2 复核体验（2026-12-18 追加）
@@ -44,3 +44,20 @@
 - **复核口径**（纯函数 `web/js/page-status.js`）：`boxIssue` 分类 `question`（存疑）> `untranslated`（有原文、非拟声保留、无译文）> `unproofread`（有译文且未已校）；`pageReviewInfo` / `reviewBoxIds` 给出计数与顺序。`ui.js` 去掉重复的 `stageStatusOf`，与 `app.js` 共用 `stageStatus`。
 - **验证**：`npm test` 40 项全过（新增 3 项复核信息单测）；`scripts/ui-smoke.mjs` 21 项全过、0 报错（新增待复核筛选、待复核页数、键盘 Q、键盘 A、接受本页 5 项）。
 - **未验证**：验收目标「单页人工 ≤30 秒」没有做真实计时/眼动测量；仅在合成 3 页样张上跑了自动化冒烟，未在真实漫画页上做人工复核实测。
+
+## 2026-12-19 追加：Studio 主题（新版默认）+ 经典主题保留
+
+用户反馈旧版（Editorial 纸感）视觉与操作逻辑不满意，新增一套 **Studio** 界面作为默认，同时把旧版原样保留为「经典」主题可随时切回（不是删除旧版）。
+
+- **切换入口**：设置 →「界面风格」下拉，选项 `Studio（新版默认）` / `经典（Editorial 纸感）`；偏好存 `localStorage['open_translator_ui_style_v1']`，切换后立即跳转对应页面并记住（`/` = Studio，`/classic.html` = 经典）。
+- **两套界面并存**：`web/index.html` + `web/styles.css`（Studio）；`web/classic.html` + `web/classic.css`（来自 commit `c908df7` 的旧版，仅加了 `data-ui-style="classic"`、样式表指向与设置里的风格下拉）。共用 `web/app.js` / `web/js/*`；`ui.js` 的气泡卡片按 `<html data-ui-style>` 输出两套模板，页面队列等其余模板共用。
+- **Studio 设计语言**：中性灰白底（`#f6f7f9`）+ 白色面板 + 单一靛蓝强调色（`#3457e0`，深色 `#6c8cff`）；13px 基准字号、系统字体栈、7/10/14px 圆角、轻阴影；浅/深两套设计令牌；不使用装饰性渐变。
+- **信息架构调整**：
+  - 左侧栏只保留页面队列（分段筛选 + 缩略图 + 状态/问题计数），去掉大块流程卡片；
+  - 四步流程改成画布上方 48px 高的横向步骤条（沿用 `#pipeline` 的 `li[data-stage]` / done / next / running 契约），并显示当前页标题；
+  - 工具坞浮到画布顶部居中（图标 + 短标签，快捷键放 tooltip）；原第二行提示条删除，上下文操作（重识此框 / 修补此框 / 重翻此框 / 安全填白 / 删框、笔刷参数、图章与橡皮选项）收进画布底部居中的浮动条，仅相关时出现；
+  - 翻校气泡列表改为「选中展开编辑器，未选中收起成一行译文摘要」；翻页后自动选中第一个气泡，右栏立即可用；
+  - 状态胶囊（API Key / 视觉节点 / 保存状态）收拢到右上方，主操作「处理本页 / 导出」保持在最右侧高亮。
+- **验证**：`npm test` 40/40 通过；`node scripts/ui-smoke.mjs` 24/24 通过（新增经典主题加载无 JS 报错、3 页队列、设置里可切换风格 3 项）、0 报错；`npm run verify:m0` 无回退。
+- **截图**：`docs/screenshots/studio-light.png`、`studio-dark.png`、`studio-typeset.png`、`studio-settings.png`、`classic-light.png`、`classic-dark.png`。
+- **未验证 / 已知限制**：移动端仍只有断点降级（<1024px 隐藏侧栏、<820px 隐藏检查器），未做触屏专属布局与真机像素走查；经典主题同样接入翻页自动选中与 M2 键盘逻辑，但未单独做人工体验走查；未使用外部字体，字体渲染依赖系统字体栈。

@@ -30,7 +30,7 @@
 
 - **零依赖**：`src/`、`web/` 不引入 npm 运行时依赖；Node ≥18.18（推荐 24）。`web/` 没有打包器，直接写原生 ESM。
 - 界面中文；代码标识符英文；保持现有模块拆分，不要把逻辑重新塞回 `web/app.js`。
-- 修改 `web/index.html` 时保留 `app.js` 依赖的元素 id/class 契约；改 id 必须同步改 `web/app.js`。
+- 修改 `web/index.html`（Studio）或 `web/classic.html`（经典）时保留 `app.js` 依赖的元素 id/class 契约；改 id 必须同步改 `web/app.js` 与 `web/js/ui.js`（经典/新版气泡模板按 `html[data-ui-style]` 分叉，其余模板共用）。
 - 任何会覆盖用户译文的操作必须先确认或可撤销；检测到 0 框时必须保留原有气泡与译文。
 - 新增度量/验证脚本放 `scripts/`，测试放 `test/*.test.js`（`node --test`）。
 - 提交信息用中文、说明动机与验证方式；一个提交只做一件事。
@@ -55,9 +55,9 @@ node scripts/verify-report.mjs --run gallery-test/runs/<name>   # 评估某次�
 M0 度量 → M1 修图路由（白泡直填/纹理 MI-GAN/拟声只遮字）→ M2 复核体验（队列+问题页+键盘判定+批量接受）→ M3 传输与手机（裸 RGBA + 请求合并）。
 决策门按内存判断：手机能常驻全部模型且 PC 不跑 ONNX。
 
-## 当前状态与已知差距（2026-12-18）
+## 当前状态与已知差距（2026-12-19）
 
-- 已落地：决策文档、仓库收口、M0 样本+脚本+基线报告、浏览器白泡分类与 flat 直填首版、前端工作台重构、M2 复核体验（待复核队列 + 键盘判定 J/K/A/Q/Shift+A + 接受本页；`docs/UI_REDESIGN.md` M2 段）、OCR 机制重设计（ADR-11–15：默认逐块单泡识别 + 裁图缓存/空白跳过；批量拼版降级为实验开关，真实本子实测不稳；视觉节点裁块只列拆不拆行、单框复读/截断保护、截断判空后补 1 次；无对白页 `noText` 不阻塞批量；见 `docs/OCR_PIPELINE.md`）。
+- 已落地：决策文档、仓库收口、M0 样本+脚本+基线报告、浏览器白泡分类与 flat 直填首版、前端工作台重构、Studio 主题（默认）+ 经典主题（`classic.html`/`classic.css`，设置里可切换）、M2 复核体验（待复核队列 + 键盘判定 J/K/A/Q/Shift+A + 接受本页；`docs/UI_REDESIGN.md` M2 段）、OCR 机制重设计（ADR-11–15：默认逐块单泡识别 + 裁图缓存/空白跳过；批量拼版降级为实验开关，真实本子实测不稳；视觉节点裁块只列拆不拆行、单框复读/截断保护、截断判空后补 1 次；无对白页 `noText` 不阻塞批量；见 `docs/OCR_PIPELINE.md`）。
 - 过渡期遗留：`worker/server.py` 仍可在 PC 跑 CTD/LaMa；旧 UI 分支 `feat/ui-redesign`/`redesign-ui` 已清理；`review/luna-ui-fixes` 的调度/手机等超范围功能未合入 main。
 - 未验证：MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准、M2 验收目标「单页人工 ≤30 秒」（未计时实测）。
 - 诚实原则：报告与提交里区分“实测”“夹具校准”“未测”，不要混写。
