@@ -8,6 +8,7 @@ import { PRESETS, autoFitBoxFont } from './js/typeset.js';
 import { buildBubbleCollage } from './js/collage.js';
 import { buildZipBlob, canvasToPngBytes } from './js/zip.js';
 import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine.js';
+import { routeAndFillBubbles, boxRectPx } from './js/white-bubble.js';
 import {
   showToast, showModalConfirm, showModalInput,
   renderPageList, renderBoxList, updateBoxSummary, syncTypesetInspector, renderGlossary, syncToolSelectionUI,
@@ -324,6 +325,7 @@ async function refreshWorkerHealth(quiet = true, override = null) {
   try {
     const headers = cfg.workerToken ? { 'x-worker-token': cfg.workerToken } : undefined;
     const info = await api(`/api/worker/health?url=${encodeURIComponent(cfg.workerUrl || 'http://127.0.0.1:8765')}`, { headers });
+    if (info.online === false) throw new Error(info.error || '视觉节点离线');
     const ctd = info.models?.ctd ? 'CTD' : 'OpenCV';
     const lama = info.models?.lama ? 'LaMa' : 'Telea';
     const backend = info.executionProvider || (info.onnxruntime ? 'CPUExecutionProvider' : 'OpenCV fallback');
@@ -572,8 +574,58 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
   if (!page) { showToast('请先导入并选中一页漫画', 'error'); return false; }
   busyStage = 'inpaint';
   renderPipeline();
-  setStatus(targetIds ? '正在对选中气泡执行局部修补...' : '正在执行分级修图（纯色无损填白 + 复杂网点局部 LaMa）...');
+  setStatus(targetIds ? '正在对选中气泡执行局部修补...' : '正在执行分级修图（浏览器纯白直填 + 复杂网点模型修补）...');
+  // 零传输第一层：浏览器侧分类 + 纯白气泡直填（ADR-01/05），只把非白框送视觉节点
+  let localRoute = null;
+  let localAutoCanvas = null;
+  let remainingBoxes = page.boxes;
+  let flatCount = 0;
+  let textureCount = 0;
+  let sfxCount = 0;
   try {
+    if (!targetIds && page.id === state.pageId && state.rawImg) {
+      const W = state.rawImg.naturalWidth, H = state.rawImg.naturalHeight;
+      const off = document.createElement('canvas');
+      off.width = W; off.height = H;
+      const octx = off.getContext('2d', { willReadFrequently: true });
+      octx.drawImage(state.rawImg, 0, 0, W, H);
+      const imgData = octx.getImageData(0, 0, W, H);
+      localRoute = routeAndFillBubbles(imgData, W, H, page.boxes, { projectSfxMode: state.project?.sfxMode || 'translate' });
+      flatCount = localRoute.stats.flatCount;
+      textureCount = localRoute.stats.textureCount;
+      sfxCount = localRoute.stats.sfxCount;
+
+      if (flatCount > 0) {
+        octx.putImageData(imgData, 0, 0);
+        localAutoCanvas = document.createElement('canvas');
+        localAutoCanvas.width = W; localAutoCanvas.height = H;
+        const lctx = localAutoCanvas.getContext('2d');
+        for (const f of localRoute.flat) {
+          const box = page.boxes.find((b) => b.id === f.id);
+          if (!box) continue;
+          const r = boxRectPx(box, W, H);
+          const sx = Math.max(0, r.x - 2), sy = Math.max(0, r.y - 2);
+          const sw = Math.min(W - sx, r.w + 4), sh = Math.min(H - sy, r.h + 4);
+          lctx.drawImage(off, sx, sy, sw, sh, sx, sy, sw, sh);
+          autoCtx.drawImage(off, sx, sy, sw, sh, sx, sy, sw, sh);
+        }
+        state.dirtyAuto = true;
+        canvas.requestComposite();
+      }
+      const flatIds = new Set(localRoute.flat.map((f) => f.id));
+      remainingBoxes = page.boxes.filter((b) => !flatIds.has(b.id));
+    }
+
+    // 全页都是纯白气泡：0 次模型调用，直接落盘
+    if (!targetIds && localRoute && remainingBoxes.length === 0) {
+      await flushDirtyLayers();
+      await saveProjectNow({ silent: true });
+      renderPageList(els);
+      setStatus(`零传输修图完成：浏览器直填 ${flatCount} 个白泡（0 次模型调用，拟声框 ${sfxCount} 个保留/待遮字）`);
+      showToast(`零传输直填 ${flatCount} 个白泡，未调用视觉模型`, 'success');
+      return true;
+    }
+
     const res = await api('/api/worker/inpaint', {
       method: 'POST',
       body: JSON.stringify({
@@ -581,7 +633,7 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
         pageId: page.id,
         workerUrl: state.settings.inpaintWorkerUrl || state.settings.workerUrl,
         workerToken: state.settings.workerToken || '',
-        boxes: page.boxes,
+        boxes: remainingBoxes,
         targetIds: targetIds || undefined,
       }),
     });
@@ -613,15 +665,37 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
     if (page.id === state.pageId) {
       autoCtx.clearRect(0, 0, state.autoCanvas.width, state.autoCanvas.height);
       await canvas.loadLayerIfExists(page.autoInpaintFile, 'auto', autoCtx);
-      state.dirtyAuto = false;
-      canvas.requestComposite();
+      if (localAutoCanvas && flatCount > 0) {
+        // 将浏览器直填的白泡补回模型修补层上方（模型只处理了非白框）
+        autoCtx.drawImage(localAutoCanvas, 0, 0);
+        state.dirtyAuto = true;
+        canvas.requestComposite();
+        await flushDirtyLayers().catch(() => {});
+        await saveProjectNow({ silent: true }).catch(() => {});
+      } else {
+        state.dirtyAuto = false;
+        canvas.requestComposite();
+      }
     }
     renderPageList(els);
     const s = res.stats || {};
     const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
-    setStatus(`修图完成 (推理 ${s.elapsedMs || 0}ms${rttText})：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
+    const localText = localRoute ? `零传输直填 ${flatCount} 框 + 模型修补 ${textureCount + sfxCount} 框 / ` : '';
+    setStatus(`修图完成 (${localText}推理 ${s.elapsedMs || 0}ms${rttText})：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
     return true;
   } catch (err) {
+    // 视觉节点离线时保留浏览器已完成的纯白直填，避免整页白做
+    if (!targetIds && localRoute && flatCount > 0) {
+      try {
+        await flushDirtyLayers();
+        await saveProjectNow({ silent: true });
+        renderPageList(els);
+      } catch {}
+      canvas.requestComposite();
+      setStatus(`白泡零传输直填 ${flatCount} 框已完成；纹理/拟声框 ${textureCount + sfxCount} 个需视觉节点（${err.message}）`);
+      showToast(`视觉节点不可用：已完成白泡直填 ${flatCount} 框，非白框未修`, 'error', 5000);
+      return true;
+    }
     showToast(`修图失败: ${err.message}`, 'error');
     setStatus(`修图失败: ${err.message}`);
     return false;
@@ -1515,6 +1589,7 @@ function bindEvents() {
     };
     saveSettingsToStorage(state.settings);
     els.settingsDialog.close();
+    if (state.settings.apiKey) document.getElementById('apiHintBtn')?.classList.add('hidden');
     refreshWorkerHealth(true);
     showToast('设置已保存到本地浏览器', 'success');
   });
@@ -1668,7 +1743,14 @@ async function init() {
 
   bindEvents();
   await Promise.all([refreshProjects(), refreshWorkerHealth(true)]);
-  if (!health.hasEnvKey && !state.settings.apiKey) els.settingsDialog.showModal();
+  const apiHintBtn = document.getElementById('apiHintBtn');
+  const needsKey = !health.hasEnvKey && !state.settings.apiKey;
+  apiHintBtn?.classList.toggle('hidden', !needsKey);
+  apiHintBtn?.addEventListener('click', () => els.settingsDialog.showModal());
+  if (needsKey) {
+    // 不自动弹设置挡住工作区：用顶部胶囊 + 轻提示引导
+    showToast('尚未配置 DeepSeek API Key：点击顶部「配置 API Key」前往设置', 'info', 5200);
+  }
 }
 
 init().catch((err) => {

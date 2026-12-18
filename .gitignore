@@ -1,7 +1,9 @@
 .env
 projects/
-gallery-test/
 node_modules/
+gallery-test/shots/
+gallery-test/local/
+gallery-test/current-*.png
 worker/models/*.onnx
 worker/models/*.pt
 worker/__pycache__/

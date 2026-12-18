@@ -1,5 +1,5 @@
 import { escapeHtml } from './api.js';
-import { state, currentPage, currentBox, stageStatus, STAGE_KEYS } from './state.js';
+import { state, currentPage, currentBox, STAGE_KEYS } from './state.js';
 import { resolveBoxStyle } from './typeset.js';
 
 export function showToast(msg, tone = 'info', durationMs = 3200) {
@@ -12,7 +12,8 @@ export function showToast(msg, tone = 'info', durationMs = 3200) {
   stack.appendChild(el);
   setTimeout(() => {
     el.style.opacity = '0';
-    el.style.transition = 'opacity 0.18s ease';
+    el.style.transform = 'translateY(4px)';
+    el.style.transition = 'opacity 0.18s ease, transform 0.18s ease';
     setTimeout(() => el.remove(), 200);
   }, durationMs);
 }
@@ -29,7 +30,7 @@ export function showModalConfirm({ title = '确认操作', message, confirmText 
   msgEl.textContent = message;
   inputEl.classList.add('hidden');
   okBtn.textContent = confirmText;
-  okBtn.className = danger ? 'danger' : 'primary';
+  okBtn.className = danger ? 'btn danger solid' : 'btn primary';
 
   return new Promise((resolve) => {
     const cleanup = (val) => {
@@ -60,7 +61,7 @@ export function showModalInput({ title = '输入', message = '', defaultValue = 
   inputEl.value = defaultValue;
   inputEl.placeholder = placeholder;
   okBtn.textContent = '确定';
-  okBtn.className = 'primary';
+  okBtn.className = 'btn primary';
 
   return new Promise((resolve) => {
     const cleanup = (val) => {
@@ -84,22 +85,61 @@ export function showModalInput({ title = '输入', message = '', defaultValue = 
 export function renderPageList(els) {
   const pages = state.project?.pages || [];
   els.pageCount.textContent = String(pages.length);
+  if (!pages.length) {
+    els.pageList.innerHTML = '<li class="page-queue-empty"><span>还没有页面</span><small>点击右上角「导入」或拖入图片</small></li>';
+    return;
+  }
   els.pageList.innerHTML = pages
     .map((p, idx) => {
-      const st = stageStatus(p);
-      const dots = STAGE_KEYS.map((k) => `<i class="${st[k].done ? 'on' : ''}"></i>`).join('');
+      const st = stageStatusOf(p);
+      const dots = STAGE_KEYS.map((k) => `<i class="${st[k].done ? 'on' : ''}" title="${STAGE_LABEL[k]}"></i>`).join('');
       const thumbUrl = `/api/projects/${state.project.id}/files/raw/${encodeURIComponent(p.rawFile)}`;
       return `<li class="page-chip ${p.id === state.pageId ? 'active' : ''}" data-page-id="${p.id}" title="${escapeHtml(p.originalFilename)}">
-        <img class="page-thumb" src="${thumbUrl}" loading="lazy" alt="P${idx + 1}" />
+        <div class="page-thumb-wrap">
+          <img class="page-thumb" src="${thumbUrl}" loading="lazy" alt="P${idx + 1}" />
+          <span class="page-num">${String(idx + 1).padStart(2, '0')}</span>
+        </div>
         <div class="page-meta">
           <div class="page-title-row"><b>P${idx + 1}</b><span class="dots">${dots}</span></div>
           <span class="page-name">${escapeHtml(p.originalFilename)}</span>
+          <span class="page-state">${pagesStateText(st)}</span>
         </div>
         <button class="page-del-btn" data-del-page="${p.id}" title="移除此页" aria-label="删除 P${idx + 1}">✕</button>
       </li>`;
     })
     .join('');
   els.pageList.querySelector('.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+
+const STAGE_LABEL = { detect: '切框', ocr: '识字', inpaint: '修图', translate: '初翻' };
+
+function stageStatusOf(page) {
+  // 延迟 import 会造成循环，这里直接基于 state 的 isSfxKept 逻辑做轻量副本
+  const boxes = page?.boxes || [];
+  const filled = boxes.filter((b) => (b.originalText || '').trim()).length;
+  const projectSfxKeep = (state.project?.sfxMode || 'translate') === 'keep';
+  const kept = (b) => {
+    const mode = b?.sfxMode || 'inherit';
+    if (mode === 'keep') return true;
+    if (mode === 'translate') return false;
+    return projectSfxKeep;
+  };
+  const need = boxes.filter((b) => !kept(b) && (b.originalText || '').trim());
+  const translated = need.filter((b) => (b.translatedText || '').trim()).length;
+  return {
+    detect: { done: boxes.length > 0, meta: boxes.length ? `${boxes.length} 框` : '' },
+    ocr: { done: filled > 0, meta: boxes.length ? `${filled}/${boxes.length}` : '' },
+    inpaint: { done: !!page?.autoInpaintFile, meta: page?.autoInpaintFile ? '已修' : '' },
+    translate: { done: need.length > 0 && translated === need.length, meta: need.length ? `${translated}/${need.length}` : '' },
+  };
+}
+
+function pagesStateText(st) {
+  if (!st.detect.done) return '未开始';
+  if (!st.ocr.done) return '待识字';
+  if (!st.inpaint.done) return '待修图';
+  if (!st.translate.done) return '待初翻';
+  return '已完成';
 }
 
 export function updateBoxSummary(els) {
@@ -112,6 +152,11 @@ export function updateBoxSummary(els) {
     : '暂无气泡';
 }
 
+function statusOptions(st) {
+  const opt = (v, cur, label) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${label}</option>`;
+  return opt('pending', st, '待翻') + opt('draft', st, '初翻') + opt('question', st, '存疑') + opt('proofread', st, '已校');
+}
+
 export function renderBoxList(els) {
   const page = currentPage();
   const boxes = page?.boxes || [];
@@ -122,15 +167,14 @@ export function renderBoxList(els) {
     : boxes.filter((b) => (b.status || 'pending') === state.statusFilter);
 
   if (boxes.length === 0) {
-    els.boxList.innerHTML = '<div class="empty-pane">本页还没有气泡框。<br/>点击顶部「处理本页」自动切框，或按 <b>R</b> 在画布手动画框。</div>';
+    els.boxList.innerHTML = '<div class="empty-pane"><strong>本页还没有气泡框</strong><p>点击左侧「切框」自动检测，或按 <b>R</b> 在画布手动画框。</p></div>';
     return;
   }
   if (filtered.length === 0) {
-    els.boxList.innerHTML = '<div class="empty-pane">当前筛选条件下没有气泡。</div>';
+    els.boxList.innerHTML = '<div class="empty-pane"><p>当前筛选条件下没有气泡。</p></div>';
     return;
   }
 
-  const opt = (v, cur, label) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${label}</option>`;
   const presetLabel = { dialogue: '对话', thought: '独白', shout: '爆发', sfx: '拟声' };
 
   els.boxList.innerHTML = filtered
@@ -139,19 +183,31 @@ export function renderBoxList(els) {
       const dirLabel = b.writingMode === 'horizontal' ? '横排' : '竖排';
       const pLabel = presetLabel[b.preset || 'dialogue'] || '对话';
       const fSize = b.fontSize || 22;
-      return `<div class="box-card ${b.id === state.selectedBoxId ? 'active' : ''}" data-box-id="${b.id}" data-status="${st}">
-        <div class="box-head">
-          <span class="box-num" data-action="focus-box" title="在画布居中查看 #${b.order}">#${b.order}</span>
-          <span class="box-meta-chip" data-action="open-typeset" title="点击进入「排版」精调样式">${dirLabel} · ${pLabel} · ${fSize}px</span>
-          <select data-field="status" aria-label="校对状态">${opt('pending', st, '待翻')}${opt('draft', st, '初翻')}${opt('proofread', st, '已校')}${opt('question', st, '存疑')}</select>
-          <button class="mini-act" data-action="reocr" title="仅重识此框原文">重识</button>
-          <button class="mini-act" data-action="retrans" title="结合上下文重翻此框">重翻</button>
-          <button class="mini-act danger" data-action="delete" title="删除此框">删</button>
-        </div>
-        <textarea class="src" rows="3" data-field="originalText" placeholder="日文原文（点「重识」或直接输入）">${escapeHtml(b.originalText || '')}</textarea>
-        <textarea class="dst" rows="3" data-field="translatedText" placeholder="中文译文（Ctrl+Enter 标记已校并跳下一框）">${escapeHtml(b.translatedText || '')}</textarea>
-        ${b.note ? `<div class="box-note">${escapeHtml(b.note)}</div>` : ''}
-      </div>`;
+      const overflow = state.overflowBoxes?.has(b.id);
+      return `<article class="box-card ${b.id === state.selectedBoxId ? 'active' : ''}" data-box-id="${b.id}" data-status="${st}">
+        <header class="box-head">
+          <button class="box-num" data-action="focus-box" title="在画布居中查看 #${b.order}">#${b.order}</button>
+          <button class="box-meta-chip" data-action="open-typeset" title="点击进入「排版」精调样式">${dirLabel} · ${pLabel} · ${fSize}px</button>
+          ${overflow ? '<span class="overflow-badge" title="当前字号超出气泡框">溢出</span>' : ''}
+          <select class="status-select" data-field="status" aria-label="校对状态">${statusOptions(st)}</select>
+        </header>
+        <label class="box-field">
+          <span class="box-field-label">原文</span>
+          <textarea class="src" rows="2" data-field="originalText" placeholder="日文原文（点「重识」或直接输入）">${escapeHtml(b.originalText || '')}</textarea>
+        </label>
+        <label class="box-field">
+          <span class="box-field-label">译文</span>
+          <textarea class="dst" rows="2" data-field="translatedText" placeholder="中文译文（Ctrl+Enter 标记已校并跳下一框）">${escapeHtml(b.translatedText || '')}</textarea>
+        </label>
+        <footer class="box-foot">
+          <span class="box-note ${b.note ? '' : 'hidden'}">${escapeHtml(b.note || '')}</span>
+          <div class="box-actions">
+            <button class="mini-act" data-action="reocr" title="仅重识此框原文">重识</button>
+            <button class="mini-act" data-action="retrans" title="结合上下文重翻此框">重翻</button>
+            <button class="mini-act danger" data-action="delete" title="删除此框">删</button>
+          </div>
+        </footer>
+      </article>`;
     })
     .join('');
 }
@@ -189,13 +245,13 @@ export function syncTypesetInspector(els) {
 export function renderGlossary(els) {
   const list = state.project?.glossary || [];
   if (!list.length) {
-    els.glossaryList.innerHTML = '<li class="empty-pane">暂无术语。可输入作品背景后点「提取官方术语表」，或手动添加。</li>';
+    els.glossaryList.innerHTML = '<li class="empty-pane"><p>暂无术语。可输入作品背景后点「提取官方术语表」，或手动添加。</p></li>';
     return;
   }
   els.glossaryList.innerHTML = list
     .map(
       (g, idx) => `<li class="glossary-item">
-        <span><strong>${escapeHtml(g.source)}</strong> → ${escapeHtml(g.target)}${g.note ? ` <small style="color:var(--muted)">(${escapeHtml(g.note)})</small>` : ''}</span>
+        <div class="glossary-text"><strong>${escapeHtml(g.source)}</strong><span class="gloss-arrow">→</span><span>${escapeHtml(g.target)}</span>${g.note ? `<small>${escapeHtml(g.note)}</small>` : ''}</div>
         <button class="mini-act danger" data-gloss-idx="${idx}">删</button>
       </li>`
     )

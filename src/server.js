@@ -98,8 +98,13 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
       if (method === 'GET' && path === '/api/worker/health') {
         const workerUrl = url.searchParams.get('url') || process.env.WORKER_URL || 'http://127.0.0.1:8765';
         const workerToken = req.headers['x-worker-token'] || url.searchParams.get('token') || process.env.WORKER_TOKEN || '';
-        const info = await checkWorkerHealth(workerUrl, String(workerToken));
-        return sendJson(res, 200, info);
+        try {
+          const info = await checkWorkerHealth(workerUrl, String(workerToken));
+          return sendJson(res, 200, { ...info, online: true });
+        } catch (err) {
+          // 节点离线是常态，不应让浏览器控制台出现 500 报错
+          return sendJson(res, 200, { online: false, error: err.message || '视觉节点不可用' });
+        }
       }
 
       if (method === 'POST' && path === '/api/worker/detect') {
@@ -531,7 +536,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 3210);
   const host = process.env.HOST || '127.0.0.1';
-  const server = createAppServer();
+  const server = createAppServer(process.env.OT_PROJECTS_DIR ? { projectsDir: process.env.OT_PROJECTS_DIR } : undefined);
   server.listen(port, host, () => {
     console.log(`Open Translator 已启动: http://${host}:${port}`);
     if (host === '0.0.0.0' || host === '::') {

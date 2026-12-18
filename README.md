@@ -1,36 +1,100 @@
-# Open Translator (v0.2.1 单机低内存 + 混合架构版)
+# Open Translator
 
-贴近原生汉化组工作流的轻量级漫画/本子翻译工作台。专为 **4GB 内存 Windows PC 单机直接跑** 优化（无需折腾手机或 USB），同时保留远程节点扩展能力：
+> 轻量级漫画 / 同人汉化工作台：**浏览器是唯一的几何与渲染真相源**，Node 3210 负责工程存储与云端代理，视觉节点只做纯张量函数。
+> 架构与取舍以 [docs/DECISIONS_2026-12-16.md](docs/DECISIONS_2026-12-16.md) 为准；开发前先读 [CLAUDE.md](CLAUDE.md)。
 
-- **4GB 内存友好设计**：`worker/server.py` 默认开启 `OT_LOW_MEM=1`，**按需单模型懒加载**（切框时只载入 CTD，修图时释放 CTD 再载入 LaMa，用完立即 `gc.collect()` 并禁用 ONNX 内存池驻留），把峰值内存稳压在 ~500–700MB。
-- **编号气泡拼图 OCR**：PC Canvas 自动把切好的气泡加上留白排成 1 张纯白底 `[#1] [#2]...` 拼图发给 DeepSeek OCR，彻底解决整页密集分镜的单框退化与复读循环，单页仅计 1 张费用。
-- **双修补层 + 网点仿制图章 + 纵中横嵌字**：纯白气泡按像素掩码无损填白，网点/渐变/拟声词局部裁切送 LaMa 写入独立 `AI 修补层`，配合触控屏**仿制图章**与竖排 `！？` 纵中横完成原生汉化组精修。
+![工作台界面](docs/screenshots/workspace-light.png)
 
-## Windows 单机一键启动
+## 现在是什么样
 
-环境要求：Node.js 18.18+（推荐 Node 24，无需 `npm install`）+ Python 3.10+。
+- **队列 + 复核的工作台**：左侧页面队列与本页流程，中间画布详情，右侧翻校 / 排版 / 术语面板；支持浅色（默认）与深色主题。
+- **浏览器零传输修图**：纯白气泡由浏览器直接分类并像素级填白（`web/js/white-bubble.js`），0 次模型调用；网点 / 纹理 / 拟声框才需要视觉节点。
+- **云端 OCR + 翻译**：逐泡裁切云端 OCR、整页上下文初翻、术语表与作品背景；键值只留在本机浏览器或服务端 `.env`。
+- **可计算的质量**：M0 五指标（回填率 / 译文覆盖率 / 残字率 / 嵌字溢出率 / 缺字率）一条命令出改前/改后对照表。
+- **零运行时依赖**：Node 18.18+（推荐 24）直接运行，无构建步骤、无 npm 运行时依赖；前端是原生 ES Modules + Canvas 2D。
 
-```bash
-# 1. 安装本地视觉节点依赖（只需执行一次）
-pip install numpy pillow opencv-python onnxruntime
-
-# 2. 下载 CTD 切框与 LaMa 修图 ONNX 权重（默认走 hf-mirror）
-python worker/download_models.py
-
-# 3. 双击 start-windows.bat（或分别运行 python worker/server.py 与 npm start）
-```
-
-启动后浏览器会自动打开 `http://127.0.0.1:3210`，在右上角「设置 / 视觉节点」填入 DeepSeek API Key 即可开始。
-
-## 推荐汉化流程
-
-1. **导入图源** → 点 **「1. 本地切框 (CTD)」** 获取气泡框与像素级文字掩码（i5-3470 约 5–10 秒/页，期间界面不卡顿）。
-2. 点 **「2. 拼图 OCR」** → 自动生成白底编号拼图并回填每条气泡的日文原文。
-3. 点 **「3. 本地修图 (LaMa)」** → 纯白气泡毫秒级无损填白，渐变/网点/拟声词局部修补并写入独立 `AI 修补层`；若网点有局部糊块，用 **「擦 AI 修图」** 或 **「仿制图章」** 补平。
-4. 在右侧配置术语表 → 点 **「4. AI 初翻」** 校对、切换样式预设（对话 / 独白 / 爆发 / 拟声）与自动适框字号 → 点 **「5. 导出 PNG」**。
-
-## 运行测试
+## 快速开始
 
 ```bash
-npm test
+# 1. 启动（零依赖）
+npm start                     # http://127.0.0.1:3210
+
+# 2. 在页面顶部点「配置 API Key」填入 DeepSeek Key（或写到 .env）
+#    .env: DEEPSEEK_API_KEY=sk-...
+
+# 3. 导入漫画页 → 左侧流程依次执行，或点「处理本页」
 ```
+
+可选：非白气泡的模型修补需要视觉节点（PC 过渡实现或手机节点），见 [docs/PHONE_COMPUTE_NODE.md](docs/PHONE_COMPUTE_NODE.md)。纯白气泡与排版 / 导出不依赖节点。
+
+## 界面与交互
+
+| 区域 | 作用 |
+|---|---|
+| 顶部栏 | 工程切换、**处理本页 / 批量**、导出、API / 节点状态、主题、设置 |
+| 左侧栏 | **页面队列**（缩略图 + 四阶段进度点）与 **本页流程**（切框 → 识字 → 修图 → 初翻，可单步执行） |
+| 中央 | 工具坞（选择 / 抓手 / 画框 / 笔刷 / 图章 / 橡皮 / 撤销 / 对比）、上下文选项条、画布、缩放坞 |
+| 右侧栏 | **翻校**（气泡卡片、状态、原文/译文、重识/重翻/删）、**排版**（风格预设、字体、描边、行距、旋转）、**术语与风格** |
+| 底部 | 状态栏：当前操作结果与快捷键提示 |
+
+常用快捷键：`V/H/R` 选择/抓手/画框，`B/S/E` 笔刷/图章/橡皮，`空格+拖动` 平移，`\\` 对比原图，`Ctrl+Z/Y` 撤销/重做，`Ctrl+Enter` 译文框内标记已校并跳下一框，`Alt+←/→` 切页。
+
+## M0 度量（质量判据）
+
+```bash
+npm run verify:m0         # 终端对照表 + gallery-test/reports/m0-report.md
+npm test                  # 13 项单测（含 M0 口径、PNG 解码、P0 数据保护）
+```
+
+当前基线（详见 [docs/M0_METRICS.md](docs/M0_METRICS.md) 与 [gallery-test/reports/m0-report.md](gallery-test/reports/m0-report.md)）：
+
+| 指标 | 阈值 | 改前 baseline-v0 | 改后 after-v1 |
+|---|---|---|---|
+| 回填率 | ≥95% | 84.21% | 84.21%（夹具未改 OCR） |
+| 译文覆盖率 | ≥95% | 87.50% | 87.50%（夹具未改翻译） |
+| 残字率（flat） | ≤2% | 20.48% | **0.00%** |
+| 嵌字溢出率 | ≤3% | 14.29% | **0.00%** |
+| 缺字率 | 0% | 1.27% | 1.27%（硬门槛拦截） |
+
+> 说明：`baseline-v0` 是确定性校准夹具；`after-v1` 的白泡直填与自动适字号是浏览器真实代码输出，OCR/翻译文本沿用夹具（沙箱无云端 Key）。用真实链路跑样张后，把产物按目录协议写入 `gallery-test/runs/<name>/` 再 `--run` 复测即可。
+
+## 测试与验证脚本
+
+```bash
+npm test                                   # node --test
+npm run verify-ocr                         # OCR 响应解析冒烟
+npm run verify:m0                          # M0 对照表
+npm run verify:m0:refresh                  # 重新生成样张/夹具/after 实测（需 python3 + PIL + playwright）
+node scripts/m0-browser-run.mjs            # 浏览器白泡直填 + 自动适字号实测
+node scripts/ui-smoke.mjs                  # 可选：无头浏览器界面冒烟（需全局 playwright）
+node scripts/seed-demo.mjs                 # 可选：用 3 张样张灌演示工程
+```
+
+## 目录结构
+
+```text
+web/                     原生 ESM 前端（index.html / styles.css / app.js / js/*）
+src/                     Node 网关（server.js）、工程存储、OCR/翻译代理、worker 客户端
+worker/                  Python 视觉节点（过渡期实现：CTD / LaMa / crops）
+scripts/                 verify-report.mjs（M0）、m0-browser-run.mjs、ui-smoke.mjs 等
+gallery-test/            M0 样张、手标、runs、报告与生成脚本
+test/                    node --test 单测
+docs/                    决策记录、M0 口径、架构与界面文档
+projects/                本地工程数据（不入库）
+```
+
+## 文档索引
+
+- [docs/DECISIONS_2026-12-16.md](docs/DECISIONS_2026-12-16.md) — 架构决策记录（ADR）与明确不做清单
+- [CLAUDE.md](CLAUDE.md) — 给后续 Agent 的约束与工作手册
+- [docs/M0_METRICS.md](docs/M0_METRICS.md) — 五指标口径、样张协议、复现命令
+- [docs/UI_REDESIGN.md](docs/UI_REDESIGN.md) — 2026-12-18 前端重构的信息架构与设计说明
+- [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md) — 产品与引擎原则
+- [docs/PHONE_COMPUTE_NODE.md](docs/PHONE_COMPUTE_NODE.md) — 手机 / 局域网视觉节点部署（过渡期）
+
+## 已知差距（诚实清单）
+
+- 真实 DeepSeek 链路的 M0 基线尚未跑（沙箱无 Key）；当前回填/覆盖率数字来自夹具。
+- 白泡 CV 阈值只在 3 张合成样张上校准过，真实漫画页需复标；纹理框仍依赖视觉节点 / 后续 MI-GAN。
+- 手机端仅保留过渡期 Node/Python 方案；调度层、配对、二维码、网关按决策记录不进入 main。
+- 缺字检测目前只能识别 U+FFFD / 私用区字符；浏览器逐字字形对比待补。

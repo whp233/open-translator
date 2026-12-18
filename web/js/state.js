@@ -36,7 +36,7 @@ export function saveSettingsToStorage(settings) {
 }
 
 export function loadTheme() {
-  return localStorage.getItem(THEME_KEY) || 'auto';
+  return localStorage.getItem(THEME_KEY) || 'light';
 }
 
 export function applyTheme(theme) {

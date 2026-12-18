@@ -3,174 +3,235 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
   <title>Open Translator — 漫画汉化工作台</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <a class="skip-link" href="#mainStage">跳到画布工作区</a>
 
-  <header class="topbar">
-    <div class="brand-group">
-      <span class="logo" aria-hidden="true">OT</span>
-      <select id="projectSelect" title="切换漫画工程" aria-label="当前工程"></select>
-      <button id="newProjectBtn" class="ghost icon-btn" title="新建工程" aria-label="新建工程"></button>
-      <details class="pop" id="projectMenuPop">
-        <summary title="工程管理" aria-label="工程管理">⋯</summary>
+  <header class="appbar">
+    <div class="appbar-left">
+      <div class="brand" title="Open Translator">
+        <span class="brand-mark" aria-hidden="true">OT</span>
+        <span class="brand-text">
+          <strong>Open Translator</strong>
+          <small>漫画汉化工作台</small>
+        </span>
+      </div>
+      <span class="vdivider" aria-hidden="true"></span>
+      <div class="project-switcher">
+        <select id="projectSelect" title="切换漫画工程" aria-label="当前工程"></select>
+        <button id="newProjectBtn" class="icon-btn soft" data-icon="plus" title="新建工程" aria-label="新建工程"></button>
+        <details class="pop" id="projectMenuPop">
+          <summary class="icon-btn soft" title="工程管理" aria-label="工程管理" data-icon="dots"></summary>
+          <div class="pop-panel">
+            <button id="renameProjectBtn" class="ghost" data-icon="edit">重命名当前工程…</button>
+            <button id="exportScriptBtn" class="ghost" data-icon="download">导出台本 JSON</button>
+            <button id="importScriptBtn" class="ghost" data-icon="upload">导入台本 JSON</button>
+            <hr />
+            <button id="deleteProjectBtn" class="ghost danger" data-icon="trash">删除当前工程…</button>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="appbar-center">
+      <div class="split-btn">
+        <button id="runAllBtn" class="primary" data-icon="play" title="从本页尚未完成的步骤开始依次执行">处理本页</button>
+        <details class="pop" id="batchPop">
+          <summary title="批量与高级流程" aria-label="批量处理选项">▾</summary>
+          <div class="pop-panel">
+            <button id="runBatchAllBtn" class="ghost" data-icon="layers">批量处理全部未完成页</button>
+            <button id="detectParamsBtn" class="ghost" data-icon="sliders">切框参数设置…</button>
+            <button id="fullPageOcrBtn" class="ghost" data-icon="scan">整页云端 OCR（兜底）</button>
+          </div>
+        </details>
+      </div>
+      <details class="pop" id="exportPop">
+        <summary class="btn" data-icon="download" title="导出成品">导出</summary>
         <div class="pop-panel">
-          <button id="renameProjectBtn" class="ghost">重命名当前工程…</button>
-          <button id="exportScriptBtn" class="ghost">导出台本 JSON</button>
-          <button id="importScriptBtn" class="ghost">导入台本 JSON</button>
-          <hr />
-          <button id="deleteProjectBtn" class="ghost danger">删除当前工程…</button>
+          <button id="exportPngBtn" class="ghost" data-icon="image">导出当前页 PNG</button>
+          <button id="exportAllZipBtn" class="ghost" data-icon="archive">批量导出全部页 (ZIP)</button>
         </div>
       </details>
     </div>
 
-    <ol class="pipeline no-page" id="pipeline" aria-label="汉化流程">
-      <li data-stage="detect"><button id="detectWorkerBtn" title="使用 CTD 模型检测气泡并生成文字像素掩码"><i>1</i>切框<small></small></button></li>
-      <li data-stage="ocr"><button id="collageOcrBtn" title="逐泡裁切加白边后云端识别（节点离线时回退拼图）"><i>2</i>识字<small></small></button></li>
-      <li data-stage="inpaint"><button id="inpaintWorkerBtn" title="纯白气泡无损填白，网点与渐变处局部 LaMa 修补"><i>3</i>修图<small></small></button></li>
-      <li data-stage="translate"><button id="translatePageBtn" title="结合前页剧情、术语表与作品背景进行 AI 初翻"><i>4</i>初翻<small></small></button></li>
-    </ol>
-
-    <div class="top-actions">
-      <div class="split-btn">
-        <button id="runAllBtn" class="primary" title="从本页尚未完成的步骤开始依次执行">处理本页</button>
-        <details class="pop" id="batchPop">
-          <summary title="批量与高级流程" aria-label="批量处理选项">▾</summary>
-          <div class="pop-panel">
-            <button id="runBatchAllBtn" class="ghost">批量处理全部未完成页</button>
-            <button id="detectParamsBtn" class="ghost">切框参数设置…</button>
-            <button id="fullPageOcrBtn" class="ghost">整页云端 OCR（兜底）</button>
-          </div>
-        </details>
-      </div>
-
-      <details class="pop" id="exportPop">
-        <summary title="导出成品">导出 ▾</summary>
-        <div class="pop-panel">
-          <button id="exportPngBtn" class="ghost">导出当前页 PNG</button>
-          <button id="exportAllZipBtn" class="ghost">批量导出全部页 (ZIP)</button>
-        </div>
-      </details>
-
-      <button id="workerBadge" class="worker-badge" data-online="unknown" title="视觉节点连接状态（点击刷新）">
+    <div class="appbar-right">
+      <button id="apiHintBtn" class="status-pill warn hidden" title="尚未配置 DeepSeek API Key，点击前往设置">
+        <span class="dot"></span><span>配置 API Key</span>
+      </button>
+      <button id="workerBadge" class="status-pill" data-online="unknown" title="视觉节点连接状态（点击刷新）">
         <span class="dot"></span><span class="label">视觉节点</span>
       </button>
-
-      <button id="saveProjectBtn" class="save-pill" data-state="saved" title="自动保存；Ctrl+S 立即保存">
+      <button id="saveProjectBtn" class="status-pill save-pill" data-state="saved" title="自动保存；Ctrl+S 立即保存">
         <span class="dot"></span><span class="label">已保存</span>
       </button>
-
-      <button id="themeBtn" class="ghost icon-btn" title="切换深浅主题" aria-label="切换深浅主题"></button>
-      <button id="helpBtn" class="ghost icon-btn" title="快捷键速查 (?)" aria-label="快捷键速查"></button>
-      <button id="settingsBtn" class="ghost icon-btn" title="API 与视觉节点设置" aria-label="设置"></button>
+      <span class="vdivider" aria-hidden="true"></span>
+      <button id="themeBtn" class="icon-btn" data-icon="theme" title="切换深浅主题" aria-label="切换深浅主题"></button>
+      <button id="helpBtn" class="icon-btn" data-icon="help" title="快捷键速查 (?)" aria-label="快捷键速查"></button>
+      <button id="settingsBtn" class="icon-btn" data-icon="settings" title="API 与视觉节点设置" aria-label="设置"></button>
     </div>
   </header>
 
   <main class="workspace" id="mainStage">
-    <nav class="rail" id="toolGrid" aria-label="画布工具">
-      <button class="tool-btn active" data-tool="select" title="选择 / 移动 / 缩放气泡 (V)">
-        <span class="t-ico"></span><span class="t-label">选择</span><kbd>V</kbd>
-      </button>
-      <button class="tool-btn" data-tool="hand" title="抓手平移画布 (H) — 任何工具下按住空格也可拖动">
-        <span class="t-ico"></span><span class="t-label">抓手</span><kbd>H</kbd>
-      </button>
-      <button class="tool-btn" data-tool="draw" title="手动画气泡框 (R)">
-        <span class="t-ico"></span><span class="t-label">画框</span><kbd>R</kbd>
-      </button>
-      <hr />
-      <button class="tool-btn" data-tool="brush" title="涂白/修补笔刷 (B)，Alt+点击吸色">
-        <span class="t-ico"></span><span class="t-label">笔刷</span><kbd>B</kbd>
-      </button>
-      <button class="tool-btn" data-tool="clone" title="仿制图章 (S)：Alt+点击取样修补网点">
-        <span class="t-ico"></span><span class="t-label">图章</span><kbd>S</kbd>
-      </button>
-      <button class="tool-btn" data-tool="eraser" title="橡皮擦 (E)：擦除精修层或 AI 修补层">
-        <span class="t-ico"></span><span class="t-label">橡皮</span><kbd>E</kbd>
-      </button>
-      <hr />
-      <button id="undoBtn" class="tool-btn" title="撤销 (Ctrl+Z)" disabled>
-        <span class="t-ico"></span><span class="t-label">撤销</span>
-      </button>
-      <button id="redoBtn" class="tool-btn" title="重做 (Ctrl+Shift+Z)" disabled>
-        <span class="t-ico"></span><span class="t-label">重做</span>
-      </button>
-      <div class="rail-spacer"></div>
-      <button id="compareRawBtn" class="tool-btn" title="原图对比 (按住或切换 \ 键)">
-        <span class="t-ico"></span><span class="t-label">对比</span><kbd>\</kbd>
-      </button>
-    </nav>
+    <aside class="sidebar" aria-label="页面队列与本页流程">
+      <section class="side-section queue-section">
+        <div class="side-head">
+          <div>
+            <h2>页面队列</h2>
+            <p class="side-sub">按文件名自然顺序</p>
+          </div>
+          <label class="btn small" for="imageUploadInput" data-icon="plus" title="可多选，也可直接把图片拖进画布">导入</label>
+        </div>
+        <ul id="pageList" class="page-queue" aria-label="页面列表"></ul>
+        <div class="queue-foot"><span>共 <strong id="pageCount">0</strong> 页</span><span class="queue-hint">拖入图片即可追加</span></div>
+      </section>
+
+      <section class="side-section flow-section">
+        <div class="side-head">
+          <div>
+            <h2>本页流程</h2>
+            <p class="side-sub">点击任意一步单独执行</p>
+          </div>
+        </div>
+        <ol class="pipeline no-page" id="pipeline" aria-label="汉化流程">
+          <li data-stage="detect">
+            <button id="detectWorkerBtn" title="使用 CTD 模型检测气泡并生成文字像素掩码">
+              <span class="step-index"><i>1</i><span class="step-check" aria-hidden="true"></span></span>
+              <span class="step-body"><b>切框</b><small></small></span>
+            </button>
+          </li>
+          <li data-stage="ocr">
+            <button id="collageOcrBtn" title="逐泡裁切加白边后云端识别（节点离线时回退拼图）">
+              <span class="step-index"><i>2</i><span class="step-check" aria-hidden="true"></span></span>
+              <span class="step-body"><b>识字</b><small></small></span>
+            </button>
+          </li>
+          <li data-stage="inpaint">
+            <button id="inpaintWorkerBtn" title="纯白气泡浏览器零传输直填，非白框交给视觉节点修补">
+              <span class="step-index"><i>3</i><span class="step-check" aria-hidden="true"></span></span>
+              <span class="step-body"><b>修图</b><small></small></span>
+            </button>
+          </li>
+          <li data-stage="translate">
+            <button id="translatePageBtn" title="结合前页剧情、术语表与作品背景进行 AI 初翻">
+              <span class="step-index"><i>4</i><span class="step-check" aria-hidden="true"></span></span>
+              <span class="step-body"><b>初翻</b><small></small></span>
+            </button>
+          </li>
+        </ol>
+        <p class="flow-tip">白泡在浏览器里直接填白（零传输）；纹理与复杂网点才需要视觉节点。</p>
+      </section>
+    </aside>
 
     <section class="stage">
-      <div class="optbar">
-        <div class="opts">
-          <span class="opt" id="selectHintText" data-for="select">拖动气泡框或 8 个控制点；双击气泡聚焦译文；空格+拖动平移</span>
-          <span class="opt" data-for="hand">拖动画布平移；Ctrl+滚轮以光标为中心缩放</span>
-          <span class="opt" data-for="draw">在画布上拖出气泡框，自动按宽高比设竖/横排</span>
+      <div class="stage-chrome">
+        <div class="chrome-top">
+          <nav class="tool-dock" id="toolGrid" aria-label="画布工具">
+            <button class="tool-btn active" data-tool="select" title="选择 / 移动 / 缩放气泡 (V)">
+              <span class="t-ico" data-icon="select"></span><span class="t-label">选择</span><kbd>V</kbd>
+            </button>
+            <button class="tool-btn" data-tool="hand" title="抓手平移画布 (H) — 任何工具下按住空格也可拖动">
+              <span class="t-ico" data-icon="hand"></span><span class="t-label">抓手</span><kbd>H</kbd>
+            </button>
+            <button class="tool-btn" data-tool="draw" title="手动画气泡框 (R)">
+              <span class="t-ico" data-icon="draw"></span><span class="t-label">画框</span><kbd>R</kbd>
+            </button>
+            <span class="dock-sep" aria-hidden="true"></span>
+            <button class="tool-btn" data-tool="brush" title="涂白/修补笔刷 (B)，Alt+点击吸色">
+              <span class="t-ico" data-icon="brush"></span><span class="t-label">笔刷</span><kbd>B</kbd>
+            </button>
+            <button class="tool-btn" data-tool="clone" title="仿制图章 (S)：Alt+点击取样修补网点">
+              <span class="t-ico" data-icon="clone"></span><span class="t-label">图章</span><kbd>S</kbd>
+            </button>
+            <button class="tool-btn" data-tool="eraser" title="橡皮擦 (E)：擦除精修层或 AI 修补层">
+              <span class="t-ico" data-icon="eraser"></span><span class="t-label">橡皮</span><kbd>E</kbd>
+            </button>
+            <span class="dock-sep" aria-hidden="true"></span>
+            <button id="undoBtn" class="tool-btn" title="撤销 (Ctrl+Z)" disabled>
+              <span class="t-ico" data-icon="undo"></span><span class="t-label">撤销</span>
+            </button>
+            <button id="redoBtn" class="tool-btn" title="重做 (Ctrl+Shift+Z)" disabled>
+              <span class="t-ico" data-icon="redo"></span><span class="t-label">重做</span>
+            </button>
+            <span class="dock-sep mobile-hide" aria-hidden="true"></span>
+            <button id="compareRawBtn" class="tool-btn compare-btn" title="原图对比 (按住或切换 \ 键)">
+              <span class="t-ico" data-icon="compare"></span><span class="t-label">对比</span><kbd>\</kbd>
+            </button>
+          </nav>
 
-          <div class="opt" data-for="select" id="selectQuickActions" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap" hidden>
-            <button id="selOcrBtn" class="ghost" title="仅重识当前选中气泡">重识此框</button>
-            <button id="selInpaintBtn" class="ghost" title="仅对当前选中气泡执行局部修图 (LaMa/纯白)">修补此框</button>
-            <button id="selTranslateBtn" class="ghost" title="结合上下文重翻当前选中气泡">重翻此框</button>
-            <button id="selSmartCleanBtn" class="ghost" title="按文字掩码或轮廓安全填白当前气泡">安全填白</button>
-            <button id="selDelBtn" class="ghost danger" title="删除选中气泡 (Delete)">删框</button>
-          </div>
-
-          <label class="opt" data-for="brush clone eraser" hidden>大小
-            <input id="brushSizeInput" type="range" min="4" max="96" value="24" />
-            <output id="brushSizeVal">24</output>px
-          </label>
-
-          <div class="opt swatches" data-for="brush" hidden>
-            <button class="swatch active" data-color="#ffffff" style="background:#ffffff" title="纯白 #ffffff"></button>
-            <button class="swatch" data-color="#f2f2f2" style="background:#f2f2f2" title="浅灰 #f2f2f2"></button>
-            <button class="swatch" data-color="#222222" style="background:#222222" title="深灰 #222222"></button>
-            <button class="swatch" data-color="#000000" style="background:#000000" title="纯黑 #000000"></button>
-            <input id="brushColorInput" class="color-picker-mini" type="color" value="#ffffff" title="自定义颜色（也可在画布 Alt+点击吸色）" />
-            <button id="autoFillBtn" title="按文字掩码安全填白气泡，不破坏黑色圆角边框">智能安全填白</button>
-          </div>
-
-          <div class="opt" data-for="clone" hidden>
-            <button id="pickCloneBtn" title="触控/快捷：点此后再点击画布设取样点">设取样点</button>
-            <span class="seg" role="group" aria-label="图章取样源">
-              <button data-clone-src="raw" class="active" title="从原图取样（推荐修网点）">原图</button>
-              <button data-clone-src="composite" title="从当前合成画面取样">合成</button>
-            </span>
-          </div>
-
-          <div class="opt seg" data-for="eraser" role="group" aria-label="橡皮作用层" hidden>
-            <button data-erase-target="paint" class="active" title="擦除人工精修层（笔刷/图章）">擦精修层</button>
-            <button data-erase-target="auto" title="擦除 AI 修补层，露出原图">擦 AI 修补层</button>
+          <div class="view-bar">
+            <details class="pop" id="layersPop">
+              <summary class="btn ghost" data-icon="layers" title="显示 / 隐藏图层">图层</summary>
+              <div class="pop-panel wide">
+                <p class="pop-title">显示图层</p>
+                <label><input type="checkbox" id="toggleAuto" checked /> AI 修补层</label>
+                <label><input type="checkbox" id="togglePaint" checked /> 人工精修层</label>
+                <label><input type="checkbox" id="toggleMask" /> 文字像素掩码</label>
+                <label><input type="checkbox" id="toggleTypeset" checked /> 嵌字预览</label>
+                <label><input type="checkbox" id="toggleBoxes" checked /> 气泡框与序号</label>
+              </div>
+            </details>
           </div>
         </div>
 
-        <div class="view-bar">
-          <button id="zoomOutBtn" class="ghost icon-btn" title="缩小 (-)" aria-label="缩小">−</button>
-          <button id="zoomLabel" class="ghost" title="重置为 100% (1)" style="min-width:52px;font-family:var(--font-mono);font-size:12px">100%</button>
-          <button id="zoomInBtn" class="ghost icon-btn" title="放大 (+)" aria-label="放大">＋</button>
-          <button id="zoomFitBtn" class="ghost" title="适应窗口 (0)">适应</button>
+        <div class="optbar">
+          <div class="opts">
+            <span class="opt" id="selectHintText" data-for="select">拖动气泡框或 8 个控制点；双击气泡聚焦译文；空格 + 拖动平移</span>
+            <span class="opt" data-for="hand" hidden>拖动画布平移；Ctrl + 滚轮以光标为中心缩放</span>
+            <span class="opt" data-for="draw" hidden>在画布上拖出气泡框，自动按宽高比设竖 / 横排</span>
 
-          <details class="pop" id="layersPop">
-            <summary>图层</summary>
-            <div class="pop-panel">
-              <label><input type="checkbox" id="toggleAuto" checked /> AI 修补层 (LaMa)</label>
-              <label><input type="checkbox" id="togglePaint" checked /> 人工精修层 (笔刷/图章)</label>
-              <label><input type="checkbox" id="toggleMask" /> 文字像素掩码</label>
-              <label><input type="checkbox" id="toggleTypeset" checked /> 嵌字预览</label>
-              <label><input type="checkbox" id="toggleBoxes" checked /> 气泡框与序号</label>
+            <div class="opt quick-actions" data-for="select" id="selectQuickActions" hidden>
+              <button id="selOcrBtn" class="btn small ghost" data-icon="scan" title="仅重识当前选中气泡">重识此框</button>
+              <button id="selInpaintBtn" class="btn small ghost" data-icon="wand" title="仅对当前选中气泡执行局部修图">修补此框</button>
+              <button id="selTranslateBtn" class="btn small ghost" data-icon="translate" title="结合上下文重翻当前选中气泡">重翻此框</button>
+              <button id="selSmartCleanBtn" class="btn small ghost" data-icon="eraser" title="按文字掩码或轮廓安全填白当前气泡">安全填白</button>
+              <button id="selDelBtn" class="btn small ghost danger" data-icon="trash" title="删除选中气泡 (Delete)">删框</button>
             </div>
-          </details>
+
+            <label class="opt range-opt" data-for="brush clone eraser" hidden>
+              <span>笔刷大小</span>
+              <input id="brushSizeInput" type="range" min="4" max="96" value="24" />
+              <output id="brushSizeVal">24</output><em>px</em>
+            </label>
+
+            <div class="opt swatches" data-for="brush" hidden>
+              <button class="swatch active" data-color="#ffffff" style="background:#ffffff" title="纯白 #ffffff"></button>
+              <button class="swatch" data-color="#f2f2f2" style="background:#f2f2f2" title="浅灰 #f2f2f2"></button>
+              <button class="swatch" data-color="#222222" style="background:#222222" title="深灰 #222222"></button>
+              <button class="swatch" data-color="#000000" style="background:#000000" title="纯黑 #000000"></button>
+              <input id="brushColorInput" class="color-picker-mini" type="color" value="#ffffff" title="自定义颜色（也可在画布 Alt+点击吸色）" />
+              <button id="autoFillBtn" class="btn small" title="按文字掩码安全填白气泡，不破坏黑色圆角边框">智能安全填白</button>
+            </div>
+
+            <div class="opt" data-for="clone" hidden>
+              <button id="pickCloneBtn" class="btn small" title="触控 / 快捷：点此后再点击画布设取样点">设取样点</button>
+              <span class="seg" role="group" aria-label="图章取样源">
+                <button data-clone-src="raw" class="active" title="从原图取样（推荐修网点）">原图</button>
+                <button data-clone-src="composite" title="从当前合成画面取样">合成</button>
+              </span>
+            </div>
+
+            <div class="opt seg" data-for="eraser" role="group" aria-label="橡皮作用层" hidden>
+              <button data-erase-target="paint" class="active" title="擦除人工精修层（笔刷 / 图章）">擦精修层</button>
+              <button data-erase-target="auto" title="擦除 AI 修补层，露出原图">擦 AI 修补层</button>
+            </div>
+          </div>
         </div>
       </div>
 
       <div id="canvasViewport" class="canvas-viewport">
-        <div id="rawPeekPill" class="raw-peek-pill hidden">原图对比中（松开 \ 或再按恢复）</div>
+        <div id="rawPeekPill" class="raw-peek-pill hidden">原图对比中 · 松开 \ 或再按恢复</div>
         <div id="emptyHint" class="empty-hint">
           <div class="empty-card">
-            <h2>拖入漫画页，开始汉化</h2>
-            <p>支持批量导入 JPG / PNG / WebP，按文件名自然顺序排列。导入后点击顶部「处理本页」或「批量处理全部页」。</p>
-            <label class="btn-primary" for="imageUploadInput">选择漫画图片</label>
+            <div class="empty-art" aria-hidden="true">
+              <svg viewBox="0 0 120 120" fill="none"><rect x="26" y="14" width="68" height="92" rx="6" fill="var(--surface)" stroke="currentColor" stroke-width="3"/><path d="M42 36c10-10 26-10 36 0v26c0 11-9 20-20 20s-20-9-20-20V36z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M50 46v10M60 42v18M70 46v10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M20 106h80" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+            </div>
+            <h2>拖入漫画页，开始第一话</h2>
+            <p>支持 JPG / PNG / WebP 批量导入，按文件名自然顺序排列。导入后可在左侧流程里逐步处理，或一键「处理本页」。</p>
+            <label class="btn primary" for="imageUploadInput" data-icon="image">选择漫画图片</label>
+            <span class="empty-sub">也可以直接把图片拖进这个区域</span>
           </div>
         </div>
         <div id="canvasTransform" class="canvas-transform hidden">
@@ -179,8 +240,15 @@
         </div>
         <div id="canvasHud" class="canvas-hud hidden">
           <span id="hudDim"></span>
-          <span>·</span>
+          <span class="hud-dot">·</span>
           <span id="hudCoord">0, 0</span>
+        </div>
+        <div class="zoom-dock" aria-label="画布缩放">
+          <button id="zoomOutBtn" class="icon-btn" title="缩小 (-)" aria-label="缩小">−</button>
+          <button id="zoomLabel" class="zoom-value" title="重置为 100% (1)">100%</button>
+          <button id="zoomInBtn" class="icon-btn" title="放大 (+)" aria-label="放大">＋</button>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <button id="zoomFitBtn" class="zoom-fit" title="适应窗口 (0)">适应</button>
         </div>
       </div>
     </section>
@@ -195,15 +263,15 @@
       <div class="tab-pane active" id="tab-translate">
         <div class="pane-toolbar">
           <div class="pane-row">
-            <span id="boxSummary" style="font-size:12px;color:var(--muted)"></span>
-            <div style="display:flex;gap:4px">
-              <button id="sortBoxesBtn" class="ghost" title="按日漫阅读顺序（右上到左下）重排序号">重排</button>
-              <button id="autoFitFontsBtn" class="ghost" title="按气泡面积自动适配全页字号">适字号</button>
+            <span id="boxSummary" class="pane-summary">暂无气泡</span>
+            <div class="pane-actions">
+              <button id="sortBoxesBtn" class="btn small ghost" data-icon="sort" title="按日漫阅读顺序（右上到左下）重排序号">重排</button>
+              <button id="autoFitFontsBtn" class="btn small ghost" data-icon="fit" title="按气泡面积自动适配全页字号">适字号</button>
               <details class="pop" id="pageMorePop">
-                <summary aria-label="更多页面操作">⋯</summary>
+                <summary class="icon-btn ghost" aria-label="更多页面操作" data-icon="dots"></summary>
                 <div class="pop-panel">
-                  <button id="reOcrEmptyBtn" class="ghost">补全空白原文气泡</button>
-                  <button id="resetPageBtn" class="ghost danger">重置本页（归档到 .trash）…</button>
+                  <button id="reOcrEmptyBtn" class="ghost" data-icon="scan">补全空白原文气泡</button>
+                  <button id="resetPageBtn" class="ghost danger" data-icon="reset">重置本页（归档到 .trash）…</button>
                 </div>
               </details>
             </div>
@@ -222,18 +290,21 @@
       <div class="tab-pane" id="tab-typeset">
         <div id="typesetEmpty" class="empty-pane">在画布或「翻校」列表选中一个气泡，即可精细调整字体、颜色、描边、行距、对齐与旋转角度。</div>
         <div id="typesetForm" class="typeset-body hidden">
-          <div class="pane-row">
-            <strong id="tsBoxTitle" style="font-family:var(--font-mono)">#1</strong>
-            <button id="tsApplyAllBtn" class="ghost" title="把当前字号/字体/描边/方向设为本页其余气泡样式">应用到本页其余框</button>
+          <div class="pane-row typeset-head">
+            <div>
+              <span class="eyebrow">当前气泡</span>
+              <strong id="tsBoxTitle">#1</strong>
+            </div>
+            <button id="tsApplyAllBtn" class="btn small" data-icon="copy" title="把当前字号 / 字体 / 描边 / 方向设为本页其余气泡样式">应用到本页其余框</button>
           </div>
 
           <div class="prop-field full">
-            <span>风格预设</span>
+            <span class="prop-label">风格预设</span>
             <div class="preset-grid" id="tsPresetGrid">
-              <button class="preset-card" data-preset="dialogue">对话 · 粗黑清晰</button>
-              <button class="preset-card" data-preset="thought">独白 · 宋体柔和</button>
-              <button class="preset-card" data-preset="shout">爆发 · 极粗重描边</button>
-              <button class="preset-card" data-preset="sfx">拟声 · 强描边大字</button>
+              <button class="preset-card" data-preset="dialogue"><b>对话</b><small>粗黑清晰</small></button>
+              <button class="preset-card" data-preset="thought"><b>独白</b><small>宋体柔和</small></button>
+              <button class="preset-card" data-preset="shout"><b>爆发</b><small>极粗重描边</small></button>
+              <button class="preset-card" data-preset="sfx"><b>拟声</b><small>强描边大字</small></button>
             </div>
           </div>
 
@@ -259,25 +330,25 @@
                 <option value="round">圆体 / 柔和</option>
               </select>
             </label>
-            <label class="prop-field full">字号 (px)
+            <label class="prop-field full">字号
               <div class="range-row">
                 <input id="tsFontSize" type="range" min="10" max="72" value="22" />
-                <output id="tsFontSizeVal">22</output>
+                <output id="tsFontSizeVal">22</output><em>px</em>
               </div>
             </label>
-            <label class="prop-field full">描边粗细 (px)
+            <label class="prop-field full">描边粗细
               <div class="range-row">
                 <input id="tsStrokeWidth" type="range" min="0" max="12" step="0.5" value="3" />
-                <output id="tsStrokeWidthVal">3</output>
+                <output id="tsStrokeWidthVal">3</output><em>px</em>
               </div>
             </label>
             <label class="prop-field">文字颜色
-              <input id="tsFillColor" type="color" value="#111111" style="width:100%;height:30px;padding:2px" />
+              <input id="tsFillColor" class="color-well" type="color" value="#111111" />
             </label>
             <label class="prop-field">描边颜色
-              <input id="tsStrokeColor" type="color" value="#ffffff" style="width:100%;height:30px;padding:2px" />
+              <input id="tsStrokeColor" class="color-well" type="color" value="#ffffff" />
             </label>
-            <label class="prop-field full">旋转角度 (°)
+            <label class="prop-field full">旋转角度
               <div class="range-row">
                 <input id="tsRotation" type="range" min="-45" max="45" value="0" />
                 <output id="tsRotationVal">0°</output>
@@ -295,12 +366,12 @@
 
       <div class="tab-pane" id="tab-glossary">
         <div class="form-stack">
-          <label class="field">作品背景（留空则参考工程标题）
+          <label class="field">作品背景 <small>留空则参考工程标题</small>
             <input id="workContextInput" type="text" placeholder="例：明日方舟 Arknights，角色：泥岩(Mudrock)" />
           </label>
-          <button id="extractGlossBtn" class="primary">按作品背景提取官方术语表</button>
+          <button id="extractGlossBtn" class="btn" data-icon="sparkles">按作品背景提取官方术语表</button>
 
-          <label class="field">本话翻译风格要求（可选）
+          <label class="field">本话翻译风格要求 <small>可选</small>
             <textarea id="stylePromptInput" rows="3" placeholder="例：保持轻松口语节奏，保留角色口癖"></textarea>
           </label>
 
@@ -311,25 +382,30 @@
             </select>
           </label>
 
-          <div class="field">手动添加术语</div>
+          <div class="form-divider"><span>手动添加术语</span></div>
           <div class="glossary-add-row">
             <input id="glossSource" type="text" placeholder="原词，如 先輩" />
             <input id="glossTarget" type="text" placeholder="译名，如 学长" />
           </div>
-          <input id="glossNote" type="text" placeholder="语气或人设备注（可选）" />
-          <button id="addGlossBtn">添加到术语表</button>
+          <div class="glossary-add-row">
+            <input id="glossNote" type="text" placeholder="语气或人设备注（可选）" />
+            <button id="addGlossBtn" class="btn" data-icon="plus">添加</button>
+          </div>
         </div>
         <ul id="glossaryList" class="glossary-list"></ul>
       </div>
     </aside>
   </main>
 
-  <footer class="dock">
-    <label class="btn-primary" for="imageUploadInput" style="padding:5px 12px;border-radius:var(--r-sm);font-size:12px" title="可多选，也可直接把图片拖进画布">导入图源</label>
-    <ul id="pageList" class="pages-strip"></ul>
-    <div class="dock-right">
-      <span>共 <strong id="pageCount">0</strong> 页</span>
+  <footer class="statusbar">
+    <div class="status-left">
+      <span class="status-led" aria-hidden="true"></span>
       <span id="statusText" class="status-line" role="status">就绪：导入漫画页，或选择已有页面</span>
+    </div>
+    <div class="status-right">
+      <span class="key-hint"><kbd>?</kbd> 快捷键</span>
+      <span class="key-hint"><kbd>空格</kbd> 拖动平移</span>
+      <span class="key-hint"><kbd>\</kbd> 原图对比</span>
     </div>
   </footer>
 
@@ -339,101 +415,124 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <!-- 设置弹窗 -->
-  <dialog id="settingsDialog">
+  <dialog id="settingsDialog" class="sheet-dialog">
     <div class="dlg">
-      <div class="dlg-head"><h2>设置</h2><button id="closeSettingsBtn" class="ghost">关闭</button></div>
+      <div class="dlg-head">
+        <div><span class="eyebrow">工作台设置</span><h2>设置</h2></div>
+        <button id="closeSettingsBtn" class="icon-btn ghost" data-icon="close" aria-label="关闭"></button>
+      </div>
 
-      <h3>云端 API</h3>
-      <label class="field">DeepSeek API Key（仅存本地浏览器）
-        <input id="apiKeyInput" type="password" placeholder="sk-…（服务端 .env 已配置时可留空）" />
-      </label>
-      <label class="field">API Base URL <input id="baseUrlInput" type="text" value="https://api.deepseek.com" /></label>
-      <div class="field">
-        <span>翻校对话模型</span>
-        <div class="dlg-row">
-          <input id="chatModelInput" type="text" value="deepseek-chat" style="flex:1" />
-          <button id="fetchModelsBtn" type="button">获取模型</button>
+      <section class="dlg-section">
+        <h3>云端 API</h3>
+        <label class="field">DeepSeek API Key <small>仅存本地浏览器</small>
+          <input id="apiKeyInput" type="password" placeholder="sk-…（服务端 .env 已配置时可留空）" />
+        </label>
+        <label class="field">API Base URL <input id="baseUrlInput" type="text" value="https://api.deepseek.com" /></label>
+        <div class="field">
+          <span>翻校对话模型</span>
+          <div class="dlg-row">
+            <input id="chatModelInput" type="text" value="deepseek-chat" style="flex:1" />
+            <button id="fetchModelsBtn" class="btn" type="button">获取模型</button>
+          </div>
+          <select id="modelSelect" class="hidden" aria-label="可用模型列表"></select>
         </div>
-        <select id="modelSelect" class="hidden" aria-label="可用模型列表"></select>
-      </div>
-      <div id="envKeyHint" class="hint-box"></div>
-
-      <h3>视觉算力节点 (PC / 手机局域网协同)</h3>
-      <label class="field">主节点地址（切框 CTD / 默认修图）
-        <input id="workerUrlInput" type="text" value="http://127.0.0.1:8765" placeholder="例如 http://192.168.1.105:8765 或 http://127.0.0.1:8765" />
-      </label>
-      <label class="field">手机配对码（局域网模式终端打印的 6 位 Token，本机/USB 可留空）
-        <input id="workerTokenInput" type="password" placeholder="留空表示不带 Token" autocomplete="off" />
-      </label>
-      <label class="field">修图节点独立地址（可选，用于把 LaMa 留在 PC 或分流到另一节点，留空则同主节点）
-        <input id="inpaintWorkerUrlInput" type="text" placeholder="留空则使用主节点地址" />
-      </label>
-      <div class="dlg-row">
-        <button id="presetLocalWorkerBtn" type="button">填入本机/USB地址</button>
-        <button id="testWorkerBtn" type="button">测试连接并测速</button>
-      </div>
-      <div id="workerStatusBox" class="hint-box">尚未检测视觉节点状态</div>
-      <section class="worker-guide" aria-label="手机算力节点连接指南">
-        <h3>手机协同模式（骁龙 7+ Gen 3）</h3>
-        <p><strong>方式一 · 局域网无线协同：</strong>手机 Termux 在仓库根目录运行 <code>bash worker/start-lan.sh</code>（或在 <code>worker/</code> 目录运行 <code>bash start-lan.sh</code>），把终端打印出的局域网地址（如 <code>http://192.168.x.x:8765</code>）与 6 位配对码填入上方即可。</p>
-        <p><strong>方式二 · USB 有线零配置：</strong>手机插线后电脑执行 <code>adb forward tcp:8765 tcp:8765</code>，地址保持 <code>http://127.0.0.1:8765</code>。</p>
-        <p class="worker-note">当前 Worker 使用 ONNX Runtime CPU 后端（尚未启用 Hexagon NPU）。建议通过切框/修图后的耗时对比，决定是否将任务分流到手机。</p>
-        <a href="https://github.com/whp233/open-translator/blob/main/docs/PHONE_COMPUTE_NODE.md" target="_blank" rel="noopener noreferrer">手机算力节点部署与性能测试说明 ↗</a>
+        <div id="envKeyHint" class="hint-box"></div>
       </section>
 
-      <details><summary style="cursor:pointer;font-size:12px;color:var(--muted)">最近一次 OCR 原始输出</summary><pre id="rawOcrOutput" class="raw-pre">（尚未执行 OCR）</pre></details>
+      <section class="dlg-section">
+        <h3>视觉算力节点 <small>PC / 局域网协同</small></h3>
+        <label class="field">主节点地址（切框 CTD / 默认修图）
+          <input id="workerUrlInput" type="text" value="http://127.0.0.1:8765" placeholder="例如 http://192.168.1.105:8765 或 http://127.0.0.1:8765" />
+        </label>
+        <label class="field">手机配对码 <small>局域网模式终端打印的 6 位 Token，本机 / USB 可留空</small>
+          <input id="workerTokenInput" type="password" placeholder="留空表示不带 Token" autocomplete="off" />
+        </label>
+        <label class="field">修图节点独立地址 <small>可选，留空则同主节点</small>
+          <input id="inpaintWorkerUrlInput" type="text" placeholder="留空则使用主节点地址" />
+        </label>
+        <div class="dlg-row">
+          <button id="presetLocalWorkerBtn" class="btn" type="button">填入本机 / USB 地址</button>
+          <button id="testWorkerBtn" class="btn" type="button">测试连接并测速</button>
+        </div>
+        <div id="workerStatusBox" class="hint-box">尚未检测视觉节点状态</div>
+        <details class="guide-details">
+          <summary>手机协同模式（骁龙 7+ Gen 3）连接指南</summary>
+          <div class="guide-body">
+            <p><strong>方式一 · 局域网无线协同：</strong>手机 Termux 在仓库根目录运行 <code>bash worker/start-lan.sh</code>，把终端打印出的局域网地址（如 <code>http://192.168.x.x:8765</code>）与 6 位配对码填入上方即可。</p>
+            <p><strong>方式二 · USB 有线零配置：</strong>手机插线后电脑执行 <code>adb forward tcp:8765 tcp:8765</code>，地址保持 <code>http://127.0.0.1:8765</code>。</p>
+            <p class="worker-note">当前 Worker 使用 ONNX Runtime CPU 后端（尚未启用 Hexagon NPU）。纯白气泡已在浏览器零传输直填，只有非白框需要节点。</p>
+            <a href="https://github.com/whp233/open-translator/blob/main/docs/PHONE_COMPUTE_NODE.md" target="_blank" rel="noopener noreferrer">手机算力节点部署与性能测试说明 ↗</a>
+          </div>
+        </details>
+      </section>
 
-      <div class="dlg-row end"><button id="saveSettingsBtn" class="primary">保存设置</button></div>
+      <details class="raw-ocr">
+        <summary>最近一次 OCR 原始输出</summary>
+        <pre id="rawOcrOutput" class="raw-pre">（尚未执行 OCR）</pre>
+      </details>
+
+      <div class="dlg-foot">
+        <span class="dlg-tip">设置仅保存在本机浏览器；API Key 不会上传到仓库。</span>
+        <button id="saveSettingsBtn" class="btn primary">保存设置</button>
+      </div>
     </div>
   </dialog>
 
   <!-- 切框参数弹窗 -->
-  <dialog id="detectParamsDialog">
+  <dialog id="detectParamsDialog" class="sheet-dialog narrow">
     <div class="dlg">
-      <div class="dlg-head"><h2>CTD 切框与掩码参数</h2><button id="closeDetectParamsBtn" class="ghost">关闭</button></div>
-      <label class="field">置信度阈值（越低越不易漏框，默认 0.38）
+      <div class="dlg-head">
+        <div><span class="eyebrow">检测参数</span><h2>CTD 切框与掩码</h2></div>
+        <button id="closeDetectParamsBtn" class="icon-btn ghost" data-icon="close" aria-label="关闭"></button>
+      </div>
+      <label class="field">置信度阈值 <small>越低越不易漏框，默认 0.38</small>
         <div class="range-row">
           <input id="detectConfInput" type="range" min="0.2" max="0.7" step="0.02" value="0.38" />
           <output id="detectConfVal">0.38</output>
         </div>
       </label>
-      <label class="field">文字掩码外扩像素（默认 3px，过大易误伤框线）
+      <label class="field">文字掩码外扩像素 <small>默认 3px，过大易误伤框线</small>
         <div class="range-row">
           <input id="detectDilateInput" type="range" min="0" max="8" step="1" value="3" />
           <output id="detectDilateVal">3px</output>
         </div>
       </label>
-      <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
+      <label class="check-field">
         <input id="detectDenoiseInput" type="checkbox" />
-        <span>切框前执行网点中值降噪（仅重度摩尔纹图源开启，默认关闭以保留细小假名）</span>
+        <span>切框前执行网点中值降噪<small>仅重度摩尔纹图源开启，默认关闭以保留细小假名</small></span>
       </label>
-      <div class="dlg-row end"><button id="saveDetectParamsBtn" class="primary">应用并关闭</button></div>
+      <div class="dlg-foot">
+        <button id="saveDetectParamsBtn" class="btn primary">应用并关闭</button>
+      </div>
     </div>
   </dialog>
 
-  <!-- 通用输入 / 确认弹窗（替代原生 prompt / confirm） -->
-  <dialog id="modalDialog">
+  <!-- 通用输入 / 确认弹窗 -->
+  <dialog id="modalDialog" class="sheet-dialog narrow">
     <form method="dialog" class="dlg" id="modalForm">
-      <div class="dlg-head"><h2 id="modalTitle">确认</h2></div>
-      <p id="modalMsg" style="margin:0;color:var(--muted);line-height:1.55;white-space:pre-line"></p>
+      <div class="dlg-head"><div><span class="eyebrow">确认</span><h2 id="modalTitle">确认</h2></div></div>
+      <p id="modalMsg" class="modal-msg"></p>
       <input id="modalInput" type="text" class="hidden" />
-      <div class="dlg-row end">
-        <button type="button" id="modalCancelBtn" class="ghost">取消</button>
-        <button type="submit" id="modalConfirmBtn" class="primary">确定</button>
+      <div class="dlg-foot">
+        <button type="button" id="modalCancelBtn" class="btn ghost">取消</button>
+        <button type="submit" id="modalConfirmBtn" class="btn primary">确定</button>
       </div>
     </form>
   </dialog>
 
   <!-- 快捷键速查弹窗 -->
-  <dialog id="helpDialog">
+  <dialog id="helpDialog" class="sheet-dialog narrow">
     <div class="dlg">
-      <div class="dlg-head"><h2>键盘快捷键</h2><button id="closeHelpBtn" class="ghost">关闭</button></div>
+      <div class="dlg-head">
+        <div><span class="eyebrow">速查</span><h2>键盘快捷键</h2></div>
+        <button id="closeHelpBtn" class="icon-btn ghost" data-icon="close" aria-label="关闭"></button>
+      </div>
       <div class="shortcut-grid">
         <kbd>V / H / R</kbd><span>选择框 / 抓手平移 / 手动画框</span>
         <kbd>B / S / E</kbd><span>笔刷 / 仿制图章 / 橡皮擦</span>
         <kbd>Alt + 点击</kbd><span>图章设取样点 · 笔刷吸取画布颜色</span>
         <kbd>空格 + 拖动</kbd><span>任意工具下临时抓手平移画布</span>
-        <kbd>\</kbd><span>原图对比（对比修图/嵌字前后）</span>
+        <kbd>\</kbd><span>原图对比（对比修图 / 嵌字前后）</span>
         <kbd>[ / ]</kbd><span>缩小 / 放大笔刷与橡皮大小</span>
         <kbd>Ctrl + Z / Y</kbd><span>撤销 / 重做（支持画布涂抹与气泡操作）</span>
         <kbd>Ctrl + 滚轮</kbd><span>以鼠标指针为中心无极缩放</span>
