@@ -1,0 +1,376 @@
+{
+  "generatedAt": "2026-12-18T10:36:55.097Z",
+  "baseline": {
+    "run": "baseline-v0",
+    "dir": "/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/open-translator/gallery-test/runs/baseline-v0",
+    "manifest": {
+      "name": "baseline-v0",
+      "kind": "calibration-fixture",
+      "note": "模拟旧路径：OCR 漏 3 框 + 1 处漏字；译文缺 2 框 + 1 处 U+FFFD；白泡只擦 82% 墨迹（残字约 18%）；固定 68px 字号导致溢出。",
+      "ocr": "fixture",
+      "translate": "fixture",
+      "inpaint": "fixture-partial-82",
+      "typeset": "fixture-fixed-68px"
+    },
+    "metrics": {
+      "fillRate": 84.21,
+      "translationCoverage": 87.5,
+      "residualRate": 20.48,
+      "overflowRate": 14.29,
+      "missingGlyphRate": 1.2658,
+      "ocrAccuracy": 82.89
+    },
+    "checks": {
+      "fillRate": false,
+      "translationCoverage": false,
+      "residualRate": false,
+      "overflowRate": false,
+      "missingGlyphRate": false
+    },
+    "counts": {
+      "boxes": 19,
+      "filled": 16,
+      "translatable": 16,
+      "translated": 14,
+      "flatInk": 17111,
+      "flatResidual": 3505,
+      "overflow": 2,
+      "translatedForOverflow": 14,
+      "missingChars": 1,
+      "missingBoxes": 1,
+      "translatedChars": 79
+    },
+    "pages": [
+      {
+        "page": "01_after_school.png",
+        "boxes": 7,
+        "flatInk": 7954,
+        "flatResidual": 1609,
+        "filled": 6,
+        "translatable": 6,
+        "translated": 5,
+        "overflow": 1,
+        "missingChars": 0,
+        "translatedChars": 31,
+        "residualRate": 20.23,
+        "overflowRate": 20
+      },
+      {
+        "page": "02_night_action.png",
+        "boxes": 6,
+        "flatInk": 4177,
+        "flatResidual": 893,
+        "filled": 5,
+        "translatable": 5,
+        "translated": 5,
+        "overflow": 1,
+        "missingChars": 1,
+        "translatedChars": 28,
+        "residualRate": 21.38,
+        "overflowRate": 20
+      },
+      {
+        "page": "03_close_up.png",
+        "boxes": 6,
+        "flatInk": 4980,
+        "flatResidual": 1003,
+        "filled": 5,
+        "translatable": 5,
+        "translated": 4,
+        "overflow": 0,
+        "missingChars": 0,
+        "translatedChars": 20,
+        "residualRate": 20.14,
+        "overflowRate": 0
+      }
+    ],
+    "issues": {
+      "fillMissing": [
+        "01_after_school.png#6",
+        "02_night_action.png#1",
+        "03_close_up.png#5"
+      ],
+      "translationMissing": [
+        "01_after_school.png#3",
+        "03_close_up.png#1"
+      ],
+      "overflow": [
+        "01_after_school.png#6",
+        "02_night_action.png#5"
+      ],
+      "missingGlyphs": [
+        {
+          "box": "02_night_action.png#2",
+          "chars": [
+            "�"
+          ]
+        }
+      ],
+      "residual": [
+        {
+          "box": "01_after_school.png#1",
+          "rate": 19.13,
+          "ink": 1359,
+          "residual": 260
+        },
+        {
+          "box": "01_after_school.png#2",
+          "rate": 21.68,
+          "ink": 821,
+          "residual": 178
+        },
+        {
+          "box": "01_after_school.png#3",
+          "rate": 21.21,
+          "ink": 2173,
+          "residual": 461
+        },
+        {
+          "box": "01_after_school.png#5",
+          "rate": 18.36,
+          "ink": 1416,
+          "residual": 260
+        },
+        {
+          "box": "01_after_school.png#6",
+          "rate": 20.59,
+          "ink": 2185,
+          "residual": 450
+        },
+        {
+          "box": "02_night_action.png#1",
+          "rate": 19.84,
+          "ink": 1109,
+          "residual": 220
+        },
+        {
+          "box": "02_night_action.png#2",
+          "rate": 23.66,
+          "ink": 955,
+          "residual": 226
+        },
+        {
+          "box": "02_night_action.png#4",
+          "rate": 20.15,
+          "ink": 1062,
+          "residual": 214
+        },
+        {
+          "box": "02_night_action.png#5",
+          "rate": 22.17,
+          "ink": 1051,
+          "residual": 233
+        },
+        {
+          "box": "03_close_up.png#1",
+          "rate": 21.48,
+          "ink": 1369,
+          "residual": 294
+        },
+        {
+          "box": "03_close_up.png#2",
+          "rate": 19.11,
+          "ink": 1465,
+          "residual": 280
+        },
+        {
+          "box": "03_close_up.png#4",
+          "rate": 18.42,
+          "ink": 1227,
+          "residual": 226
+        },
+        {
+          "box": "03_close_up.png#5",
+          "rate": 22.09,
+          "ink": 919,
+          "residual": 203
+        }
+      ]
+    }
+  },
+  "after": {
+    "run": "after-v1",
+    "dir": "/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/open-translator/gallery-test/runs/after-v1",
+    "manifest": {
+      "name": "after-v1",
+      "kind": "browser-real-run",
+      "note": "修图：web/js/white-bubble.js 实际运行（flat 直填 / texture 留给模型 / sfx 只遮字）；排版：web/js/typeset.js autoFitBoxFont + drawTypesetText 实际运行；OCR/翻译文本沿用 baseline-v0 夹具（沙箱无云端 Key）。",
+      "ocr": "fixture-same-as-baseline",
+      "translate": "fixture-same-as-baseline",
+      "inpaint": "browser-white-bubble-v1",
+      "typeset": "browser-autofit-v1"
+    },
+    "metrics": {
+      "fillRate": 84.21,
+      "translationCoverage": 87.5,
+      "residualRate": 0,
+      "overflowRate": 0,
+      "missingGlyphRate": 1.2658,
+      "ocrAccuracy": 82.89
+    },
+    "checks": {
+      "fillRate": false,
+      "translationCoverage": false,
+      "residualRate": true,
+      "overflowRate": true,
+      "missingGlyphRate": false
+    },
+    "counts": {
+      "boxes": 19,
+      "filled": 16,
+      "translatable": 16,
+      "translated": 14,
+      "flatInk": 17111,
+      "flatResidual": 0,
+      "overflow": 0,
+      "translatedForOverflow": 14,
+      "missingChars": 1,
+      "missingBoxes": 1,
+      "translatedChars": 79
+    },
+    "pages": [
+      {
+        "page": "01_after_school.png",
+        "boxes": 7,
+        "flatInk": 7954,
+        "flatResidual": 0,
+        "filled": 6,
+        "translatable": 6,
+        "translated": 5,
+        "overflow": 0,
+        "missingChars": 0,
+        "translatedChars": 31,
+        "residualRate": 0,
+        "overflowRate": 0
+      },
+      {
+        "page": "02_night_action.png",
+        "boxes": 6,
+        "flatInk": 4177,
+        "flatResidual": 0,
+        "filled": 5,
+        "translatable": 5,
+        "translated": 5,
+        "overflow": 0,
+        "missingChars": 1,
+        "translatedChars": 28,
+        "residualRate": 0,
+        "overflowRate": 0
+      },
+      {
+        "page": "03_close_up.png",
+        "boxes": 6,
+        "flatInk": 4980,
+        "flatResidual": 0,
+        "filled": 5,
+        "translatable": 5,
+        "translated": 4,
+        "overflow": 0,
+        "missingChars": 0,
+        "translatedChars": 20,
+        "residualRate": 0,
+        "overflowRate": 0
+      }
+    ],
+    "issues": {
+      "fillMissing": [
+        "01_after_school.png#6",
+        "02_night_action.png#1",
+        "03_close_up.png#5"
+      ],
+      "translationMissing": [
+        "01_after_school.png#3",
+        "03_close_up.png#1"
+      ],
+      "overflow": [],
+      "missingGlyphs": [
+        {
+          "box": "02_night_action.png#2",
+          "chars": [
+            "�"
+          ]
+        }
+      ],
+      "residual": [
+        {
+          "box": "01_after_school.png#1",
+          "rate": 0,
+          "ink": 1359,
+          "residual": 0
+        },
+        {
+          "box": "01_after_school.png#2",
+          "rate": 0,
+          "ink": 821,
+          "residual": 0
+        },
+        {
+          "box": "01_after_school.png#3",
+          "rate": 0,
+          "ink": 2173,
+          "residual": 0
+        },
+        {
+          "box": "01_after_school.png#5",
+          "rate": 0,
+          "ink": 1416,
+          "residual": 0
+        },
+        {
+          "box": "01_after_school.png#6",
+          "rate": 0,
+          "ink": 2185,
+          "residual": 0
+        },
+        {
+          "box": "02_night_action.png#1",
+          "rate": 0,
+          "ink": 1109,
+          "residual": 0
+        },
+        {
+          "box": "02_night_action.png#2",
+          "rate": 0,
+          "ink": 955,
+          "residual": 0
+        },
+        {
+          "box": "02_night_action.png#4",
+          "rate": 0,
+          "ink": 1062,
+          "residual": 0
+        },
+        {
+          "box": "02_night_action.png#5",
+          "rate": 0,
+          "ink": 1051,
+          "residual": 0
+        },
+        {
+          "box": "03_close_up.png#1",
+          "rate": 0,
+          "ink": 1369,
+          "residual": 0
+        },
+        {
+          "box": "03_close_up.png#2",
+          "rate": 0,
+          "ink": 1465,
+          "residual": 0
+        },
+        {
+          "box": "03_close_up.png#4",
+          "rate": 0,
+          "ink": 1227,
+          "residual": 0
+        },
+        {
+          "box": "03_close_up.png#5",
+          "rate": 0,
+          "ink": 919,
+          "residual": 0
+        }
+      ]
+    }
+  }
+}

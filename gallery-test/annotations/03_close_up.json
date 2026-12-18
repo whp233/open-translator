@@ -1,0 +1,128 @@
+{
+  "page": "03_close_up.png",
+  "width": 1000,
+  "height": 1500,
+  "boxes": [
+    {
+      "id": "p3_b1",
+      "order": 1,
+      "type": "flat",
+      "preset": "dialogue",
+      "writingMode": "vertical",
+      "sfxMode": "translate",
+      "x": 0.1,
+      "y": 0.0667,
+      "w": 0.365,
+      "h": 0.22,
+      "textRect": {
+        "x": 0.2375,
+        "y": 0.1087,
+        "w": 0.09,
+        "h": 0.1367
+      },
+      "originalText": "先輩、聞いて！",
+      "translatedText": "学长，听我说！"
+    },
+    {
+      "id": "p3_b2",
+      "order": 2,
+      "type": "flat",
+      "preset": "shout",
+      "writingMode": "vertical",
+      "sfxMode": "translate",
+      "x": 0.52,
+      "y": 0.0867,
+      "w": 0.385,
+      "h": 0.2333,
+      "textRect": {
+        "x": 0.6565,
+        "y": 0.134,
+        "w": 0.112,
+        "h": 0.1413
+      },
+      "originalText": "大変だよ！",
+      "translatedText": "大事不好了！"
+    },
+    {
+      "id": "p3_b3",
+      "order": 3,
+      "type": "texture",
+      "preset": "thought",
+      "writingMode": "vertical",
+      "sfxMode": "translate",
+      "x": 0.11,
+      "y": 0.5733,
+      "w": 0.36,
+      "h": 0.2133,
+      "textRect": {
+        "x": 0.267,
+        "y": 0.618,
+        "w": 0.046,
+        "h": 0.1247
+      },
+      "originalText": "本当に…？",
+      "translatedText": "真的吗……？"
+    },
+    {
+      "id": "p3_b4",
+      "order": 4,
+      "type": "flat",
+      "preset": "dialogue",
+      "writingMode": "horizontal",
+      "sfxMode": "translate",
+      "x": 0.105,
+      "y": 0.81,
+      "w": 0.37,
+      "h": 0.1333,
+      "textRect": {
+        "x": 0.183,
+        "y": 0.862,
+        "w": 0.214,
+        "h": 0.0333
+      },
+      "originalText": "どうしよう",
+      "translatedText": "该怎么办"
+    },
+    {
+      "id": "p3_b5",
+      "order": 5,
+      "type": "flat",
+      "preset": "dialogue",
+      "writingMode": "vertical",
+      "sfxMode": "translate",
+      "x": 0.59,
+      "y": 0.5667,
+      "w": 0.33,
+      "h": 0.2067,
+      "textRect": {
+        "x": 0.732,
+        "y": 0.608,
+        "w": 0.046,
+        "h": 0.124
+      },
+      "originalText": "落ち着いて",
+      "translatedText": "冷静一点"
+    },
+    {
+      "id": "p3_b6",
+      "order": 6,
+      "type": "sfx",
+      "preset": "sfx",
+      "writingMode": "horizontal",
+      "sfxMode": "keep",
+      "x": 0.669,
+      "y": 0.842,
+      "w": 0.202,
+      "h": 0.062,
+      "textRect": {
+        "x": 0.669,
+        "y": 0.842,
+        "w": 0.202,
+        "h": 0.062
+      },
+      "originalText": "ガクッ",
+      "translatedText": "",
+      "sfx": true
+    }
+  ]
+}

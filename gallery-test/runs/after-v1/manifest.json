@@ -1,0 +1,9 @@
+{
+  "name": "after-v1",
+  "kind": "browser-real-run",
+  "note": "修图：web/js/white-bubble.js 实际运行（flat 直填 / texture 留给模型 / sfx 只遮字）；排版：web/js/typeset.js autoFitBoxFont + drawTypesetText 实际运行；OCR/翻译文本沿用 baseline-v0 夹具（沙箱无云端 Key）。",
+  "ocr": "fixture-same-as-baseline",
+  "translate": "fixture-same-as-baseline",
+  "inpaint": "browser-white-bubble-v1",
+  "typeset": "browser-autofit-v1"
+}

@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test test/*.test.js",
-    "verify-ocr": "node scripts/verify-ocr.mjs"
+    "verify-ocr": "node scripts/verify-ocr.mjs",
+    "verify:m0": "node scripts/verify-report.mjs",
+    "verify:m0:refresh": "python3 gallery-test/tools/generate_gallery.py && python3 gallery-test/tools/make_baseline.py && node scripts/m0-browser-run.mjs && node scripts/verify-report.mjs"
   },
   "engines": {
     "node": ">=18.18.0"
