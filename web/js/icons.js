@@ -1,6 +1,7 @@
 const S = (body) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
 const ICONS = {
   select: S('<path d="M5 3l14 9-6 1.5L10.5 20z"/>'),
+  check: S('<path d="m5 12 5 5L20 7"/>'),
   hand: S('<path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8l-1.6-1.6a2 2 0 0 0-2.8 2.8l4.7 4.7A4 4 0 0 0 9.1 21H15a5 5 0 0 0 5-5v-5a2 2 0 0 0-2-2z"/>'),
   draw: S('<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 2"/><path d="M12 9v6M9 12h6"/>'),
   brush: S('<path d="M9.06 11.9l8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/>'),

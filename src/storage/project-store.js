@@ -171,6 +171,8 @@ export class ProjectStore {
         width: Number(width) || 0,
         height: Number(height) || 0,
         ocrRawText: '',
+        ocrCache: null,
+        noText: false,
         boxes: [],
       };
       project.pages.push(page);
@@ -288,6 +290,8 @@ export class ProjectStore {
 
       page.boxes = [];
       page.ocrRawText = '';
+      page.ocrCache = null;
+      page.noText = false;
       page.autoInpaintFile = null;
       page.paintFile = null;
       page.maskFile = null;

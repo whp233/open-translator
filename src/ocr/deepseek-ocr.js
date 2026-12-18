@@ -1,6 +1,9 @@
 import { basename } from 'node:path';
 
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
+// DeepSeek OCR 官方总时长上限 180 秒（含上传、识别与返回）。
+// 客户端超时必须更长，避免服务端仍在识别计费时客户端提前断开丢掉结果。
+export const OCR_TIMEOUT_MS = 200000;
 
 const MIME_BY_EXT = {
   '.png': 'image/png',
@@ -139,19 +142,109 @@ export function sortMangaReadingOrder(boxes) {
   }));
 }
 
+export function normalizeUsage(usage) {
+  if (!usage) return null;
+  const prompt = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0) || 0;
+  const completion = Number(usage.completion_tokens ?? usage.output_tokens ?? 0) || 0;
+  const total = Number(usage.total_tokens ?? (prompt + completion)) || 0;
+  return {
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: total,
+  };
+}
+
+function stripOcrMarkers(pageText) {
+  return String(pageText)
+    .replace(/<[｜|]ref[｜|]>/g, '')
+    .replace(/<[｜|]\/ref[｜|]>/g, '')
+    .replace(/<[｜|]box[｜|]>\s*[\s\S]*?<[｜|]\/box[｜|]>/g, '')
+    .trim();
+}
+
 /**
- * 单张气泡裁切图的轻量 OCR：purpose=text_recognition 优先，返回空时由调用方补 rich。
- * 输出已剥除 <｜ref｜>/<｜box｜> 标记，只剩纯文本。
+ * OCR 原始文本清理：单图与拼版单格共用同一套规则，保证两条路径的输出口径一致。
+ * 输入应已剥离 <｜ref｜>/<｜box｜> 标记（或为 parseDeepSeekOcrText 拼出的纯文本块）。
  */
-export async function ocrSingleImage({
+export function cleanOcrText(input, purpose = 'text_recognition') {
+  let clean = String(input || '').trim();
+  // 图案/线条裁切易诱发 HTML 表格幻觉（<table>…None…</table>），整块剔除
+  if (/<table[\s>]/i.test(clean)) {
+    clean = clean
+      .replace(/<table[\s\S]*?<\/table>/gi, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\bNone\b/gi, ' ')
+      .replace(/[ \t]+/g, ' ')
+      .trim();
+  }
+  // rich_layout 的结构标签（text/image/table 等）剥除后只剩标签词的，视为空
+  if (purpose === 'rich_layout_recognition') {
+    clean = clean
+      .replace(/^(?:text|image|title|sub_title|table|equation|caption|footnote|header|footer)\b[ \t:：]*/gim, '')
+      .replace(/\bimage\b/gi, ' ')
+      .replace(/[ \t]+/g, ' ')
+      .trim();
+    if (/^(?:text|image|title|sub_title|table|equation|caption|footnote|header|footer)$/i.test(clean)) clean = '';
+  }
+  // 竖排文字逐字成行的 OCR 输出（"マ\nド\nロ…"）折叠回一行
+  {
+    const lines = clean.split('\n');
+    const folded = [];
+    for (const line of lines) {
+      const t = line.trim();
+      const prev = folded.length ? folded[folded.length - 1].trim() : '';
+      if (t.length === 1 && prev.length === 1) {
+        folded[folded.length - 1] = prev + t;
+      } else if (t.length === 1 && prev.length === 0 && folded.length) {
+        folded[folded.length - 1] = t;
+      } else {
+        folded.push(line);
+      }
+    }
+    clean = folded.join('\n');
+  }
+  // 非中日英字符为主的行（高棉文/泰文/阿拉伯文等即为模型幻觉）剔除；保留日漫常见标点与符号（… — ♥ ♡ ♪ ★）
+  clean = clean
+    .split('\n')
+    .filter((ln) => {
+      const chars = [...ln.replace(/\s+/g, '')];
+      if (!chars.length) return true;
+      const normal = chars.filter((ch) => /[ -~\u2000-\u206F\u2190-\u21FF\u2500-\u26FF　-ヿ㐀-鿿＀-￯]/.test(ch)).length;
+      return normal / chars.length >= 0.5;
+    })
+    .join('\n')
+    .trim();
+  // 复读退化保护：行数不少但几乎全是同一行（丼丼丼丼…）→ 纹理幻觉，判空
+  {
+    const lns = clean.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (lns.length >= 6 && new Set(lns).size / lns.length < 0.34) clean = '';
+  }
+  // 孤立的 1-3 位纯数字行（气泡边缘/纹理诱发的 "0"/"2" 垃圾行），有其他内容时剔除
+  {
+    const lns = clean.split('\n');
+    if (lns.some((ln) => ln.trim() && !/^\d{1,3}$/.test(ln.trim()))) {
+      clean = lns.filter((ln) => !/^\d{1,3}$/.test(ln.trim())).join('\n').trim();
+    }
+  }
+  return clean;
+}
+
+/**
+ * 调用 DeepSeek OCR 的底层请求：同一张图/文件只发一个请求，遇到 429/5xx/网络错误最多重试 3 次。
+ * 官方计费按成功识别的页数（page_count），识别失败或超时不收费。
+ */
+async function requestOcr({
   buffer,
-  filename = 'crop.png',
+  filename = 'page.png',
   apiKey,
   baseUrl = DEFAULT_BASE_URL,
   purpose = 'text_recognition',
-  timeoutMs = 120000,
+  timeoutMs = OCR_TIMEOUT_MS,
 }) {
   if (!apiKey) throw new Error('缺少 DEEPSEEK_API_KEY');
+  if (!['text_recognition', 'rich_layout_recognition'].includes(purpose)) {
+    throw new Error(`不支持的 purpose 参数: ${purpose}`);
+  }
   const endpoint = `${baseUrl.replace(/\/$/, '')}/v1/tools/ocr`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -178,7 +271,11 @@ export async function ocrSingleImage({
         }
         break;
       } catch (err) {
-        if (attempt < 2 && err.name !== 'AbortError') {
+        // 只有连接尚未建立的错误才安全重试；上传后断连可能已被服务端识别并计费，
+        // 盲目重试会重复计费，因此直接抛出由用户决定是否重试。
+        const causeCode = err?.cause?.code || err?.code || '';
+        const connectOnly = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(causeCode);
+        if (attempt < 2 && err.name !== 'AbortError' && connectOnly) {
           await new Promise((r) => setTimeout(r, (attempt + 1) * 900));
           continue;
         }
@@ -192,87 +289,89 @@ export async function ocrSingleImage({
       throw new Error(`OCR API 返回非 JSON (HTTP ${res.status}): ${rawBody.slice(0, 200)}`);
     }
     if (!res.ok || payload?.error) {
-      throw new Error(`OCR 请求失败: ${payload?.error?.message || `HTTP ${res.status}`}`);
+      const msg = payload?.error?.message || payload?.message || `HTTP ${res.status}`;
+      const err = new Error(`OCR 请求失败: ${msg}`);
+      err.status = res.status;
+      err.code = payload?.error?.code;
+      const permanentMsg = /password-protected|could not be parsed|format is not supported|image could not be decoded|more than 1000 pages|file is too large|OCR did not finish/i.test(msg);
+      err.fatal = permanentMsg || ([400, 401, 402, 403, 404, 413].includes(res.status)) || /缺少 DEEPSEEK_API_KEY/.test(msg);
+      throw err;
     }
-    const pageText = Array.isArray(payload.pages) ? (payload.pages[0]?.text || '') : '';
-    let clean = '';
-    // rich_layout 返回多个文本块（密排多列竖排、多气泡同框）时，按漫读顺序
-    // （上→下分带、带内右→左）重排各块再拼接，避免逐行输出时列间交错混读
-    if (purpose === 'rich_layout_recognition') {
-      const blocks = parseDeepSeekOcrText(pageText).filter((b) => (b.originalText || '').trim());
-      if (blocks.length >= 2) {
-        clean = blocks.map((b) => b.originalText.trim()).join('\n');
-      }
-    }
-    if (!clean) {
-      clean = String(pageText)
-        .replace(/<[｜|]ref[｜|]>/g, '')
-        .replace(/<[｜|]\/ref[｜|]>/g, '')
-        .replace(/<[｜|]box[｜|]>\s*[\s\S]*?<[｜|]\/box[｜|]>/g, '')
-        .trim();
-    }
-    // 图案/线条裁切易诱发 HTML 表格幻觉（<table>…None…</table>），整块剔除
-    if (/<table[\s>]/i.test(clean)) {
-      clean = clean
-        .replace(/<table[\s\S]*?<\/table>/gi, '')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\bNone\b/gi, ' ')
-        .replace(/[ \t]+/g, ' ')
-        .trim();
-    }
-    // rich_layout 的结构标签（text/image/table 等）剥除后只剩标签词的，视为空
-    if (purpose === 'rich_layout_recognition') {
-      clean = clean
-        .replace(/^(?:text|image|title|sub_title|table|equation|caption|footnote|header|footer)\b[ \t:：]*/gim, '')
-        .replace(/\bimage\b/gi, ' ')
-        .replace(/[ \t]+/g, ' ')
-        .trim();
-      if (/^(?:text|image|title|sub_title|table|equation|caption|footnote|header|footer)$/i.test(clean)) clean = '';
-    }
-    // 竖排文字逐字成行的 OCR 输出（"マ\nド\nロ…"）折叠回一行
-    {
-      const lines = clean.split('\n');
-      const folded = [];
-      for (const line of lines) {
-        const t = line.trim();
-        const prev = folded.length ? folded[folded.length - 1].trim() : '';
-        if (t.length === 1 && prev.length === 1) {
-          folded[folded.length - 1] = prev + t;
-        } else if (t.length === 1 && prev.length === 0 && folded.length) {
-          folded[folded.length - 1] = t;
-        } else {
-          folded.push(line);
-        }
-      }
-      clean = folded.join('\n');
-    }
-    // 非中日英字符为主的行（高棉文/泰文/阿拉伯文等即为模型幻觉）剔除；保留日漫常见标点与符号（… — ♥ ♡ ♪ ★）
-    clean = clean
-      .split('\n')
-      .filter((ln) => {
-        const chars = [...ln.replace(/\s+/g, '')];
-        if (!chars.length) return true;
-        const normal = chars.filter((ch) => /[ -~\u2000-\u206F\u2190-\u21FF\u2500-\u26FF　-ヿ㐀-鿿＀-￯]/.test(ch)).length;
-        return normal / chars.length >= 0.5;
-      })
-      .join('\n')
-      .trim();
-    // 复读退化保护：行数不少但几乎全是同一行（丼丼丼丼…）→ 纹理幻觉，判空
-    {
-      const lns = clean.split('\n').map((s) => s.trim()).filter(Boolean);
-      if (lns.length >= 6 && new Set(lns).size / lns.length < 0.34) clean = '';
-    }
-    // 孤立的 1-3 位纯数字行（气泡边缘/纹理诱发的 "0"/"2" 垃圾行），有其他内容时剔除
-    {
-      const lns = clean.split('\n');
-      if (lns.some((ln) => ln.trim() && !/^\d{1,3}$/.test(ln.trim()))) {
-        clean = lns.filter((ln) => !/^\d{1,3}$/.test(ln.trim())).join('\n').trim();
-      }
-    }
-    return { text: clean, usage: payload.usage || null };
+    const pages = Array.isArray(payload.pages) ? payload.pages : [];
+    const pageCount = Number(payload.page_count) || pages.length || 1;
+    return {
+      payload,
+      pages,
+      pageText: pages[0]?.text || '',
+      pageCount,
+      finishReason: pages[0]?.finish_reason || 'stop',
+      usage: normalizeUsage(payload.usage),
+    };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 单张气泡裁切图的轻量 OCR：purpose=text_recognition 优先，返回空时由调用方补 rich。
+ * 输出已剥除 <｜ref｜>/<｜box｜> 标记并完成幻觉清理，只剩纯文本。
+ */
+export async function ocrSingleImage({
+  buffer,
+  filename = 'crop.png',
+  apiKey,
+  baseUrl = DEFAULT_BASE_URL,
+  purpose = 'text_recognition',
+  timeoutMs = OCR_TIMEOUT_MS,
+}) {
+  if (!apiKey) throw new Error('缺少 DEEPSEEK_API_KEY');
+  const r = await requestOcr({ buffer, filename, apiKey, baseUrl, purpose, timeoutMs });
+  const pageText = r.pageText;
+  let clean = '';
+  // rich_layout 返回多个文本块（密排多列竖排、多气泡同框）时，按漫读顺序
+  // （上→下分带、带内右→左）重排各块再拼接，避免逐行输出时列间交错混读
+  if (purpose === 'rich_layout_recognition') {
+    const blocks = parseDeepSeekOcrText(pageText).filter((b) => (b.originalText || '').trim());
+    if (blocks.length >= 2) {
+      clean = blocks.map((b) => b.originalText.trim()).join('\n');
+    }
+  }
+  if (!clean) clean = stripOcrMarkers(pageText);
+  let text = cleanOcrText(clean, purpose);
+  // 实测真实漫画的单框 OCR 偶发复读失控（输出上万字，finish_reason=length）：
+  // 截断或异常超长文本一律判空，让调用方的 text/rich 兜底重试，绝不把垃圾文本回填进气泡。
+  const guardTripped = r.finishReason === 'length' || text.length > 4000;
+  if (guardTripped) text = '';
+  return {
+    text,
+    usage: r.usage,
+    pageCount: r.pageCount,
+    finishReason: r.finishReason,
+    guardTripped,
+  };
+}
+
+/**
+ * 批量拼版页识别：一张拼版图 = 1 页计费。
+ * 实测 rich_layout_recognition 对多格拼版与整页只返回 image 区域、拿不到文字与坐标；
+ * text_recognition 在“每格裁到只剩文字”的拼版上会按格顺序输出纯文本（空行分格）。
+ * 因此这里固定用 text_recognition，由调用方用“段落数 == 格数”校验后顺序回填。
+ */
+export async function ocrBatchSheet({
+  buffer,
+  filename = 'bubbles_batch.png',
+  apiKey,
+  baseUrl = DEFAULT_BASE_URL,
+  timeoutMs = OCR_TIMEOUT_MS,
+}) {
+  if (!apiKey) throw new Error('缺少 DEEPSEEK_API_KEY');
+  const r = await requestOcr({ buffer, filename, apiKey, baseUrl, purpose: 'text_recognition', timeoutMs });
+  return {
+    rawText: r.pageText,
+    finishReason: r.finishReason,
+    pageCount: r.pageCount,
+    usage: r.usage,
+  };
 }
 
 /**
@@ -286,7 +385,7 @@ export async function runDeepSeekOcr({
   purpose = 'rich_layout_recognition',
   imgWidth = 0,
   imgHeight = 0,
-  timeoutMs = 185000,
+  timeoutMs = OCR_TIMEOUT_MS,
 }) {
   if (!apiKey) {
     throw new Error('缺少 DEEPSEEK_API_KEY，请在 .env 或界面「设置」中填入 API Key。');
@@ -294,53 +393,16 @@ export async function runDeepSeekOcr({
   if (!['text_recognition', 'rich_layout_recognition'].includes(purpose)) {
     throw new Error(`不支持的 purpose 参数: ${purpose}`);
   }
-
-  const endpoint = `${baseUrl.replace(/\/$/, '')}/v1/tools/ocr`;
-  const form = new FormData();
-  form.append('purpose', purpose);
-  const blob = new Blob([buffer], { type: guessMimeType(filename) });
-  form.append('file', blob, basename(filename));
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: form,
-      signal: controller.signal,
-    });
-
-    const rawBody = (await res.text()).trim();
-    let payload;
-    try {
-      payload = JSON.parse(rawBody);
-    } catch {
-      throw new Error(`OCR API 返回非 JSON 响应 (HTTP ${res.status}): ${rawBody.slice(0, 300)}`);
-    }
-
-    if (!res.ok || payload?.error) {
-      const errMsg = payload?.error?.message || payload?.message || `HTTP ${res.status}`;
-      throw new Error(`DeepSeek OCR 请求失败: ${errMsg}`);
-    }
-
-    const firstPage = Array.isArray(payload.pages) ? payload.pages[0] : null;
-    const pageText = firstPage?.text || '';
-    const boxes = parseDeepSeekOcrText(pageText, { imgWidth, imgHeight });
-
-    return {
-      id: payload.id,
-      purpose: payload.purpose,
-      pageCount: payload.page_count,
-      finishReason: firstPage?.finish_reason || 'stop',
-      usage: payload.usage || null,
-      rawText: pageText,
-      boxes,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+  const r = await requestOcr({ buffer, filename, apiKey, baseUrl, purpose, timeoutMs });
+  const pageText = r.pageText;
+  const boxes = parseDeepSeekOcrText(pageText, { imgWidth, imgHeight });
+  return {
+    id: r.payload.id,
+    purpose: r.payload.purpose || purpose,
+    pageCount: r.pageCount,
+    finishReason: r.finishReason,
+    usage: r.usage,
+    rawText: pageText,
+    boxes,
+  };
 }

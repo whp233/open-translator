@@ -84,6 +84,10 @@
           </div>
           <label class="btn small" for="imageUploadInput" data-icon="plus" title="可多选，也可直接把图片拖进画布">导入</label>
         </div>
+        <div class="filter-chips queue-filter" id="pageQueueFilter" role="group" aria-label="页面队列筛选">
+          <button class="filter-chip active" data-page-filter="all">全部</button>
+          <button class="filter-chip" data-page-filter="review" title="只显示还有存疑 / 未译 / 待校气泡的页面">待复核 <span id="reviewPageCount">0</span></button>
+        </div>
         <ul id="pageList" class="page-queue" aria-label="页面列表"></ul>
         <div class="queue-foot"><span>共 <strong id="pageCount">0</strong> 页</span><span class="queue-hint">拖入图片即可追加</span></div>
       </section>
@@ -103,7 +107,7 @@
             </button>
           </li>
           <li data-stage="ocr">
-            <button id="collageOcrBtn" title="逐泡裁切加白边后云端识别（节点离线时回退拼图）">
+            <button id="collageOcrBtn" title="批量拼版云端识别：同页气泡裁图裁到文字后单列拼成一张（每张计 1 页），段落数不符自动退回逐泡；节点离线时回退拼图">
               <span class="step-index"><i>2</i><span class="step-check" aria-hidden="true"></span></span>
               <span class="step-body"><b>识字</b><small></small></span>
             </button>
@@ -265,6 +269,7 @@
           <div class="pane-row">
             <span id="boxSummary" class="pane-summary">暂无气泡</span>
             <div class="pane-actions">
+              <button id="acceptPageBtn" class="btn small ghost" data-icon="check" title="接受本页：把本页所有已有译文的气泡标为已校（Shift+A）">接受</button>
               <button id="sortBoxesBtn" class="btn small ghost" data-icon="sort" title="按日漫阅读顺序（右上到左下）重排序号">重排</button>
               <button id="autoFitFontsBtn" class="btn small ghost" data-icon="fit" title="按气泡面积自动适配全页字号">适字号</button>
               <details class="pop" id="pageMorePop">
@@ -437,6 +442,10 @@
           <select id="modelSelect" class="hidden" aria-label="可用模型列表"></select>
         </div>
         <div id="envKeyHint" class="hint-box"></div>
+        <label class="check-field">
+          <input id="batchOcrInput" type="checkbox" />
+          <span>批量拼版 OCR（实验）<small>把同页多个气泡裁到文字后拼成一张、只计 1 页；真实漫画页的分段不稳定，默认关闭以保证准确率，仅建议在干净样张上试</small></span>
+        </label>
       </section>
 
       <section class="dlg-section">
@@ -538,6 +547,10 @@
         <kbd>Ctrl + 滚轮</kbd><span>以鼠标指针为中心无极缩放</span>
         <kbd>0 / 1</kbd><span>适应窗口 / 100% 原始比例</span>
         <kbd>Ctrl + Enter</kbd><span>在译文框内：标记「已校」并跳至下一气泡</span>
+        <kbd>J / K</kbd><span>下一框 / 上一框（翻校列表与画布同步选中）</span>
+        <kbd>A</kbd><span>当前框标「已校」并跳下一复核框</span>
+        <kbd>Q</kbd><span>当前框标「存疑」并跳下一复核框</span>
+        <kbd>Shift + A</kbd><span>接受本页：本页所有已有译文的框标「已校」</span>
         <kbd>Alt + ← / →</kbd><span>切换上一页 / 下一页</span>
         <kbd>Ctrl + S</kbd><span>立即保存工程与修补层</span>
       </div>

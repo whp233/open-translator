@@ -4,7 +4,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeOcr } from './ocr/provider.js';
-import { guessMimeType, runDeepSeekOcr, ocrSingleImage } from './ocr/deepseek-ocr.js';
+import { guessMimeType, runDeepSeekOcr } from './ocr/deepseek-ocr.js';
+import { runBubbleOcr } from './ocr/bubble-ocr.js';
 import { parseCollageOcrText } from './ocr/collage.js';
 import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from './translate/deepseek-chat.js';
 import { networkInterfaces } from 'node:os';
@@ -44,12 +45,6 @@ const STATIC_MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
 };
-
-function looksFragmented(t) {
-  const lns = String(t || '').split('\n').map((s) => s.trim()).filter(Boolean);
-  if (lns.length < 4) return false;
-  return lns.filter((s) => [...s].length <= 2).length / lns.length >= 0.4;
-}
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -139,7 +134,13 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         const savedProj = await store.updateProject(body.projectId, (proj) => {
           const p = proj.pages.find((item) => item.id === body.pageId);
           if (p) {
-            if (!preserved) p.boxes = detectedBoxes;
+            if (!preserved) {
+              p.boxes = detectedBoxes;
+              p.ocrCache = null;
+              // 无对白页标记：检测到 0 框且本页原本也没有框 → 标为「无对白页」，批量流程跳过不阻塞；
+              // 之后重跑切框检测到框、或用户手动画框，会自动退出该状态。
+              p.noText = detectedBoxes.length === 0;
+            }
             if (maskFile) p.maskFile = maskFile;
           }
         });
@@ -308,6 +309,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
 
         page.ocrRawText = ocrResult.rawText;
         page.boxes = ocrResult.boxes;
+        page.ocrCache = null;
         await store.saveProject(project);
         return sendJson(res, 200, { ...ocrResult, page });
       }
@@ -337,7 +339,7 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         });
       }
 
-      // 9b. 逐泡 OCR（支持客户端最新 boxes 同步 + 指定 boxIds 单框重识，归属零歧义）
+      // 9b. 批量拼版 OCR（支持最新 boxes 同步 + 指定 boxIds 单框重识，归属零歧义）
       if (method === 'POST' && path === '/api/ocr-bubbles') {
         const body = await readJsonBody(req);
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
@@ -367,63 +369,26 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
           boxes: targetIndices.map((i) => ({ x: boxes[i].x, y: boxes[i].y, w: boxes[i].w, h: boxes[i].h })),
         });
 
-        // 并发 3 逐泡 OCR：双向容错（rich <-> text 互为兜底，防止单模式碎片化或空返回）
-        const results = new Array(boxes.length).fill(null);
-        let nextPtr = 0;
-        const totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-        async function poolWorker() {
-          while (nextPtr < targetIndices.length) {
-            const cropIdx = nextPtr++;
-            const idx = targetIndices[cropIdx];
-            const parts = crops
-              .filter((c) => c.index === cropIdx && c.dataUrl)
-              .sort((a, b) => (a.sub || 0) - (b.sub || 0));
-            if (!parts.length) { results[idx] = { text: '', via: 'skip' }; continue; }
-            try {
-              const texts = [];
-              let via = 'text';
-              for (const crop of parts) {
-                const buf = Buffer.from(crop.dataUrl.split(',')[1], 'base64');
-                const cw = Math.max(1, (crop.width || 0) - 48);
-                const ch = Math.max(1, (crop.height || 0) - 48);
-                const widePart = crop.width > 0 && crop.height > 0 && cw / ch > 1.15;
-                const narrowPart = crop.width > 0 && crop.height > 0 && ch / cw >= 2.2;
-                let out;
-                if (widePart || narrowPart) {
-                  out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
-                  if (!out.text || looksFragmented(out.text)) {
-                    const fb = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
-                    if (fb.text && (!out.text || !looksFragmented(fb.text))) {
-                      out = fb;
-                      via = 'rich_fallback';
-                    }
-                  } else {
-                    via = 'rich';
-                  }
-                } else {
-                  out = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'text_recognition' });
-                  if (!out.text || looksFragmented(out.text) || [...out.text.trim()].length <= 1) {
-                    const rich = await ocrSingleImage({ buffer: buf, filename: `bubble_${idx + 1}.png`, apiKey, baseUrl, purpose: 'rich_layout_recognition' });
-                    if (rich.text && !looksFragmented(rich.text) && [...rich.text.trim()].length >= [...(out.text || '').trim()].length) {
-                      out = rich;
-                      via = out.text ? 'rich_refrag' : 'rich';
-                    }
-                  }
-                }
-                if (out.usage) {
-                  totalUsage.prompt_tokens += out.usage.prompt_tokens || 0;
-                  totalUsage.completion_tokens += out.usage.completion_tokens || 0;
-                  totalUsage.total_tokens += out.usage.total_tokens || 0;
-                }
-                if (out.text) texts.push(out.text);
-              }
-              results[idx] = { text: texts.join('\n'), via };
-            } catch (err) {
-              results[idx] = { text: '', via: 'error', error: String(err.message || err) };
-            }
-          }
-        }
-        await Promise.all([poolWorker(), poolWorker(), poolWorker()]);
+        const targets = targetIndices.map((boxIndex, pos) => ({
+          boxIndex,
+          boxId: String(boxes[boxIndex].id),
+          parts: (crops || [])
+            .filter((c) => c.index === pos && c.dataUrl)
+            .sort((a, b) => (a.sub || 0) - (b.sub || 0)),
+        }));
+
+        // 批量拼版 OCR：同页裁图裁到文字后单列拼成少数几张页（每张计 1 个成功页），
+        // 段落数 == 格数才按顺序回填，否则整张退回逐泡，不猜归属、不改变“逐泡归属”语义。
+        const ocrOutcome = await runBubbleOcr({
+          boxes,
+          targets,
+          cache: page.ocrCache || null,
+          apiKey,
+          baseUrl,
+          force: Boolean(body.force),
+          allowBatch: body.batch === true,
+        });
+        const { results, stats, usage } = ocrOutcome;
 
         let filled = 0;
         let updatedCount = 0;
@@ -444,11 +409,22 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
         });
         const ocrRawText = rawParts.join('\n\n');
 
+        const validIds = new Set(updatedBoxes.map((b) => String(b.id)));
+        const savedCacheBoxes = {};
+        for (const [id, entry] of Object.entries(ocrOutcome.cache?.boxes || {})) {
+          if (validIds.has(String(id))) savedCacheBoxes[id] = entry;
+        }
+        const nextOcrCache = Object.keys(savedCacheBoxes).length
+          ? { version: 1, boxes: savedCacheBoxes }
+          : null;
+
         const savedProj = await store.updateProject(body.projectId, (proj) => {
           const p = proj.pages.find((item) => item.id === body.pageId);
           if (p) {
             p.boxes = updatedBoxes;
             p.ocrRawText = ocrRawText;
+            if (nextOcrCache) p.ocrCache = nextOcrCache;
+            else delete p.ocrCache;
           }
         });
         const savedPage = savedProj.pages.find((item) => item.id === body.pageId);
@@ -458,7 +434,8 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
           total: targetIndices.length,
           results: targetIndices.map((idx) => ({ id: updatedBoxes[idx].id, order: updatedBoxes[idx].order, ...(results[idx] || {}) })),
           page: savedPage,
-          usage: totalUsage.total_tokens ? totalUsage : null,
+          usage,
+          stats,
         });
       }
 

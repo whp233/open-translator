@@ -86,11 +86,12 @@ export async function cropWithWorker({
   imageBase64,
   boxes = [],
   padRatio = 0.05,
+  split = true,
 }) {
   return callWorker(workerUrl, '/crops', {
     method: 'POST',
     workerToken,
-    body: { imageBase64, boxes, padRatio },
+    body: { imageBase64, boxes, padRatio, split },
     timeoutMs: 60000,
   });
 }

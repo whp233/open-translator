@@ -13,10 +13,10 @@
 | 浏览器前端 | `web/`（原生 ES Modules + Canvas 2D，无构建步骤） | 解码/缩放/裁切/掩码/白泡 CV/修图路由/合成/嵌字/导出 | 不跑 ML 模型 |
 | Node 网关 | `src/server.js`（零依赖，default 3210） | 工程存储、静态资源、OCR/翻译云代理、视觉节点代理 | API key 不出本机；不做图片中转双跳 |
 | 视觉节点 | `worker/server.py`（过渡期 PC 实现） | /health、/detect、/inpaint、/crops | 无状态；不认识页/框/字体/几何 |
-| 云端 | DeepSeek OCR + Chat | 逐泡 OCR、整页翻译 + 术语表 | 禁止让 VLM 输出框坐标 |
+| 云端 | DeepSeek OCR + Chat | 逐泡裁切 + 批量拼版 OCR、整页翻译 + 术语表 | 禁止让 VLM 输出框坐标 |
 
 工程数据：`projects/<id>/project.json` + `raw/`、`auto/`、`paint/`、`mask/`；原图只读，两层修补可回溯，导出时叠加。
-前端状态集中在 `web/js/state.js`；画布渲染在 `web/js/canvas-engine.js`；排版在 `web/js/typeset.js`；白泡分类/直填在 `web/js/white-bubble.js`。
+前端状态集中在 `web/js/state.js`（阶段状态纯函数在 `web/js/page-status.js`）；画布渲染在 `web/js/canvas-engine.js`；排版在 `web/js/typeset.js`；白泡分类/直填在 `web/js/white-bubble.js`。
 
 ## 明确不做（提了直接否）
 
@@ -57,7 +57,7 @@ M0 度量 → M1 修图路由（白泡直填/纹理 MI-GAN/拟声只遮字）→
 
 ## 当前状态与已知差距（2026-12-18）
 
-- 已落地：决策文档、仓库收口、M0 样本+脚本+基线报告、浏览器白泡分类与 flat 直填首版、前端工作台重构。
+- 已落地：决策文档、仓库收口、M0 样本+脚本+基线报告、浏览器白泡分类与 flat 直填首版、前端工作台重构、M2 复核体验（待复核队列 + 键盘判定 J/K/A/Q/Shift+A + 接受本页；`docs/UI_REDESIGN.md` M2 段）、OCR 机制重设计（ADR-11–15：默认逐块单泡识别 + 裁图缓存/空白跳过；批量拼版降级为实验开关，真实本子实测不稳；视觉节点裁块只列拆不拆行、单框复读/截断保护、截断判空后补 1 次；无对白页 `noText` 不阻塞批量；见 `docs/OCR_PIPELINE.md`）。
 - 过渡期遗留：`worker/server.py` 仍可在 PC 跑 CTD/LaMa；旧 UI 分支 `feat/ui-redesign`/`redesign-ui` 已清理；`review/luna-ui-fixes` 的调度/手机等超范围功能未合入 main。
-- 未验证：MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准。
+- 未验证：MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准、M2 验收目标「单页人工 ≤30 秒」（未计时实测）。
 - 诚实原则：报告与提交里区分“实测”“夹具校准”“未测”，不要混写。

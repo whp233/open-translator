@@ -599,7 +599,7 @@ class VisionEngine:
         return sq_out[pad_top:pad_top + ch, pad_left:pad_left + cw]
 
     # -------------------- 3. 逐泡裁切（供云端单泡 OCR，归属零歧义） --------------------
-    def crops(self, img_rgb: np.ndarray, boxes: list, pad_ratio=0.05, min_side=140, max_side=840):
+    def crops(self, img_rgb: np.ndarray, boxes: list, pad_ratio=0.05, min_side=140, max_side=840, split=True):
         h, w = img_rgb.shape[:2]
         results = []
         for idx, b in enumerate(boxes):
@@ -627,8 +627,10 @@ class VisionEngine:
                 nh_px = max(8, int(round(crop.shape[0] * scale)))
                 interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
                 crop = cv2.resize(crop, (nw_px, nh_px), interpolation=interp)
-            # 裁切拆分：按空白带把同框的多个气泡/多列竖排拆开（先竖切后横切，最多递归 3 层）
-            parts = self._split_crop(crop)
+            # 裁切拆分：实测行拆会把真实竖排文字按字间隙切碎（调用翻倍），已在 _split_crop 内停用行拆；
+            # 列拆（多列竖排按列拆开、右→左）保留，整框识别会漏列（实测少读 20%+ 文字）。
+            # split=false 时整框一次识别（仅调试用）。
+            parts = self._split_crop(crop) if split else [crop]
             for sub_idx, part in enumerate(parts):
                 # 轻度锐化放大后的文字边缘，降低 webp 压缩糊字引起的假名/汉字误读
                 blur = cv2.GaussianBlur(part, (0, 0), 1.0)
@@ -655,6 +657,8 @@ class VisionEngine:
         - 空列贯穿 → 左右拆（日文竖排：右列先读）
         - 空行贯穿 → 上下拆（堆叠气泡：上先读）
         两轴候选取相对空隙更长者；两半都必须有足够墨迹才拆，防止误伤单个气泡。
+        注意：实测行拆会把真实竖排文字按字间隙切碎（单框被拆成 5–6 块、调用翻倍，
+        整框识别反而更稳），因此默认只做列拆（多列竖排仍按列拆开，右→左顺序）。
         """
         if depth >= 3:
             return [crop]
@@ -663,7 +667,7 @@ class VisionEngine:
             return [crop]
         # 单个竖排列只有 ~40-90px 宽，列内字距留白会被误判为行切点 → 碎片化；
         # 因此行切要求够宽、列切要求够高（多泡/多列区域天然满足）
-        row_split_ok = w >= 120
+        row_split_ok = False  # 行拆已停用：会把竖排文字按字间隙切碎，实测整框识别更稳
         col_split_ok = h >= 120
         gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
         ink = (gray < 140)
@@ -864,6 +868,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     img_rgb,
                     boxes=body.get("boxes", []),
                     pad_ratio=float(body.get("padRatio", 0.05)),
+                    split=bool(body.get("split", True)),
                 )
                 return self._send_json(200, {"crops": crops})
 
