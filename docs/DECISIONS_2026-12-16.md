@@ -41,6 +41,7 @@
 | ADR-13 | 视觉节点裁块只保留**列拆**（`_split_crop` 停用行拆）、`/crops` 支持 `split`（默认 `true`，`false` 仅调试）；单框 OCR 输出 `finish_reason=length` 或清理后 >4000 字一律判空并走 text/rich 兜底 |
 | ADR-14 | 无对白页：检测到 0 框且本页无旧框时写 `page.noText=true`；阶段状态视为完成/跳过、批量处理不阻塞、导出保留原图；页面队列显示「无对白页」；手动画框或重跑检测到框即恢复。未打标记的空框页仍按“未开始”处理 | 用户确认真实本子第 7 页是纯拟声词、无对白的页面（0 框属正常）；但旧逻辑把 0 框页判为“未开始”，批量处理会停在该页（`runOcrStage` 返回 false）。保留 P0 保护：已有框的页检测 0 框不覆盖、不标 noText，避免把检测失败当无对白页 |
 | ADR-15 | OCR 空结果重试策略：只有“保护判空”（`finish_reason=length` 或 >4000 字）且两种 purpose 均未读出时，才用首选 purpose 最多补 1 次（+1 调用，`stats.guardRetries`）；纯空白/模糊裁块的空返回不自动重试，由「补全空白原文气泡 / 重识此框」手动触发 | 真实本子第 4 页 box1 的一列曾出现 rich 截断 + text 复读（两次都被保护判空）而丢字；截断/复读是明确的模型单次异常，补 1 次有意义。而真空白/模糊裁块反复重试只会重复计费；失败/断连不自动重发（文件接收后仍计费）的原则不变 | 真实本子 8 页实测：旧行拆+列拆 29 框→58 块、78 次调用；只列拆 44 块、53 次（−32%）；整框不拆 35 次但少读约 20% 字、空框 4 个；复读保护把 8207 字失控输出判空后同框可正常读出 56 字 |
+| ADR-16 | **手机算力懒人接入**（用户 2026-12-19 指示，部分取代第 5 节「❌ 配对/二维码/网关」）：电脑保持主机；新增「单节点」扫码配对 + 仅配对窗口开启的临时配对/模型分发通道（仅 `/pair/claim`、`/models/manifest`、`/models/<name>`、`/pair/done`，完成/过期即关）+ 手机 App 从电脑局域网下载模型并自动回填节点地址/令牌；手机仍只做无状态张量端点（`/health` `/detect` `/inpaint`）；调度层/多节点/故障转移/自适应选路/长期网关/手机全栈仍不做；手机 IP 变化重扫码，不做自动发现 | 用户要求懒人流程（手机装 App 扫码配对下模型推理，电脑跑前端）；上一版分支（`feat/phone-host`）错在手机当主机 + 调度层 + 独立网关 + 双跳 + 接口膨胀；本版电脑侧已实现并用假手机节点沙盒验证（单测 57/57、ui-smoke 24/24、E2E 13/13）；详见 `docs/PHONE_NODE_DESIGN.md`；安卓 App 裁剪移植与真机验证待做 |
 
 ## 3. 职责分工
 
@@ -130,6 +131,7 @@
 | 2026-12-18 | 提交 OCR 机制重设计（`fedc7a0`）；落实 M2 复核体验：左侧「待复核」队列筛选 + 每页存疑/未译/待校计数 + 点进定位问题框、键盘 J/K/A/Q/Shift+A 判定、翻校栏「接受」按钮批量接受本页（可撤销）；`ui.js` 去掉重复 stageStatusOf；单测 37→40 项全过，界面冒烟 15→21 项全过、0 报错；验收「单页人工 ≤30 秒」未计时实测 | `web/js/page-status.js`、`web/js/ui.js`、`web/app.js`、`web/index.html`、`web/styles.css`、`web/js/icons.js`、`scripts/ui-smoke.mjs`、`test/page-status.test.js`、`docs/UI_REDESIGN.md` |
 | 2026-12-19 | 新增 Studio 主题为默认界面（`web/index.html` + `web/styles.css`：中性灰白底 + 靛蓝主色、流程条移到画布上方、气泡列表选中展开/未选中收起），旧版保留为可切换的「经典」主题（`web/classic.html` + `web/classic.css`），设置 →「界面风格」切换并存 localStorage；单测 40 项、界面冒烟 24/24（含经典主题 3 项）、`verify:m0` 无回退 | `web/index.html`、`web/styles.css`、`web/classic.html`、`web/classic.css`、`web/js/ui.js`、`web/app.js`、`scripts/ui-smoke.mjs`、`docs/UI_REDESIGN.md`、`docs/screenshots/*` |
 | 2026-12-19 | 重写自动排版断行引擎（`web/js/typeset.js`）：分词（英文数字/成对标点整体 + Intl.Segmenter 中文词边界）+ 禁则 + 标点优先 + 动态规划列/行均衡 + 行尾标点挤压 + \n 强制断列；`drawTypesetText`/`autoFitBoxFont`/`scripts/lib/layout-metrics.mjs` 共用 `layoutMangaText`；翻译提示词补充短句与中文标点要求；长句基准 180 组：行首标点 30→0、拆词 204→0、孤字列 12→0、虚词开头 78→0；单测 40→51 项全过，`verify:m0` 无回退，界面冒烟 24/24；见 `docs/TYPESETTING.md` | `web/js/typeset.js`、`scripts/lib/layout-metrics.mjs`、`src/translate/deepseek-chat.js`、`test/typeset.test.js`、`docs/TYPESETTING.md`、`web/js/ui.js`、`web/index.html`、`web/classic.html` |
+| 2026-12-19 | 手机算力懒人接入（电脑侧）：二维码配对 + 临时配对/模型分发通道 + 模型库 sha256/流式下载 + 设置入口/弹窗/自动回填；假手机节点沙盒端到端 13/13（含浏览器直连 CORS 预检）；单测 51→57、界面冒烟 24/24、M0 无回退；见 `docs/PHONE_NODE_DESIGN.md`、ADR-16 | `src/phone-pairing.js`、`src/phone-channel.js`、`src/phone-models.js`、`src/vendor/qrcode-generator.js`、`src/server.js`、`web/index.html`、`web/classic.html`、`web/app.js`、`web/styles.css`、`web/classic.css`、`test/phone-pairing.test.js`、`docs/PHONE_NODE_DESIGN.md` |
 
 ## 附录 B · 与当前代码的差距（诚实清单）
 
@@ -139,3 +141,4 @@
 - M0 的“改前”样本是校准用的确定性夹具（模拟旧路径的漏填/溢出/缺字），“改后”样本的白泡直填与自动适字号是浏览器真实算法输出；OCR/翻译仍沿用夹具文本（沙箱内无云端 Key），因此回填率/覆盖率数字不代表模型实测。
 - MI-GAN、裸 RGBA 直连、手机端推理均未开始。
 - OCR 机制已用真实 Key 实测（合成样张见 `docs/OCR_PIPELINE.md` 4.1；真实本子 8 页见 4.2）：真实页面上批量拼版不可靠、已降级为实验开关；真实页面没有人工标注原文，准确率只能靠方案互比（相似度/字数/空框数）；真实本子第 7 页已由用户确认为纯拟声词、无对白的空白页（0 框属正常），但无对白页会卡住批量流程（待做“跳过”标记）；真实本子测试数据已按要求删除，原始 JSON 与临时脚本未入库，无法复查。
+- **手机算力接入（ADR-16，2026-12-19）**：电脑侧扫码配对 / 模型分发 / 自动配置已实现并用假手机节点沙盒验证；`feat/phone-host` 分支保留为归档，只按文件裁剪移植（安卓 App + CI 出包 + 真机实测尚未做）；浏览器直连手机数据面尚未接入 `web/app.js`（当前仍走 Node 代理，使用配对时自动填好的节点地址与令牌）。

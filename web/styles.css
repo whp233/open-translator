@@ -793,3 +793,16 @@ dialog.sheet-dialog::backdrop { background: rgba(10, 12, 18, .52); backdrop-filt
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .001ms !important; animation-duration: .001ms !important; }
 }
+
+/* ============================================================
+   手机扫码配对（视觉算力节点懒人接入）
+   ============================================================ */
+#phonePairDialog .dlg { width: min(92vw, 680px); }
+.phone-pair-box { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.phone-pair-body { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; }
+.phone-qr { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 236px; min-height: 236px; padding: 8px; background: #ffffff; border: 1px solid var(--line); border-radius: 12px; }
+.phone-qr svg { width: 220px; height: 220px; max-width: 100%; }
+.phone-pair-side { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.phone-pair-steps { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 13px; line-height: 1.8; }
+.phone-pair-steps li + li { margin-top: 4px; }
+@media (max-width: 720px) { .phone-pair-body { flex-direction: column; } }
