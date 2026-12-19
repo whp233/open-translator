@@ -68,6 +68,7 @@ private fun NodeScreen() {
     var downloading by remember { mutableStateOf(false) }
     var dlName by remember { mutableStateOf("") }
     var dlPct by remember { mutableStateOf(0) }
+    var dlNote by remember { mutableStateOf("") }
     var models by remember { mutableStateOf(scanModels(ctx)) }
     val ipText = remember { PairClient.selfIpv4() ?: "未连上 Wi-Fi" }
 
@@ -87,18 +88,20 @@ private fun NodeScreen() {
         ctx.stopService(Intent(ctx, NodeService::class.java))
     }
 
-    fun downloadModels(p: NodePrefs.Paired, onDone: (String) -> Unit) {
+    fun downloadModels(onDone: (String) -> Unit) {
         if (downloading) return
         downloading = true
+        dlNote = "准备中"
         scope.launch {
             try {
                 val count = withContext(Dispatchers.IO) {
-                    ModelSync.syncAll(ctx, p.baseUrl, p.modelToken) { name, pct ->
+                    ModelSync.syncAll(ctx) { name, pct, note ->
                         dlName = name
                         dlPct = pct
+                        dlNote = note
                     }
                 }
-                withContext(Dispatchers.IO) { ModelSync.notifyDone(p.baseUrl, p.modelToken) }
+                withContext(Dispatchers.IO) { ModelSync.notifyDone(paired?.baseUrl ?: "", paired?.modelToken ?: "") }
                 downloading = false
                 models = scanModels(ctx)
                 onDone(if (count > 0) "模型下载完成（$count 个），切框/修图已就绪" else "模型已是最新，无需下载")
@@ -159,7 +162,7 @@ private fun NodeScreen() {
             startNode()
             status = "已连接「${claim.serverName}」，节点已启动"
             // 首次配对：自动把缺失/过期的模型从电脑临时通道拉过来（sha256 校验）
-            downloadModels(paired!!) { msg -> status = msg }
+            downloadModels { msg -> status = msg }
         }
     }
 
@@ -239,19 +242,19 @@ private fun NodeScreen() {
             ModelRow("LaMa 局部修图", "198MB", models.lama)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
-                onClick = { downloadModels(p) { msg -> status = msg } },
+                onClick = { downloadModels { msg -> status = msg } },
                 enabled = !downloading,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     when {
-                        downloading -> "下载中… $dlName ${dlPct}%"
-                        else -> "下载 / 补齐模型"
+                        downloading -> "下载中… $dlName ${dlPct}% ${if (dlNote.isNotBlank()) "· $dlNote" else ""}"
+                        else -> "下载 / 补齐模型（手机直连 hf-mirror）"
                     }
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text("模型来源：${p.baseUrl}（配对电脑）", style = MaterialTheme.typography.bodySmall)
+            Text("模型来源：手机直连 hf-mirror.com（不依赖电脑通道）", style = MaterialTheme.typography.bodySmall)
 
             Spacer(Modifier.height(14.dp))
             OutlinedButton(onClick = { openScanner() }, modifier = Modifier.fillMaxWidth()) {
