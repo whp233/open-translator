@@ -1,3 +1,5 @@
+> 说明（2026-12-19）：懒人接入（电脑出二维码 → 手机 App 扫码 → 自动配对 + 局域网下模型 + 自动回填地址/令牌）已按 ADR-16 实现电脑侧，方案与进度见 [docs/PHONE_NODE_DESIGN.md](PHONE_NODE_DESIGN.md)；本页的 Termux 手动路径保留为备用兜底。
+
 # Android Phone Compute Node
 
 > 状态：局域网 + USB 协同架构与实测指南。当前 Worker 使用 ONNX Runtime `CPUExecutionProvider`，尚未启用 Hexagon NPU。

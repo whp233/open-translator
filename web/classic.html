@@ -460,6 +460,14 @@
 
       <section class="dlg-section">
         <h3>视觉算力节点 <small>PC / 局域网协同</small></h3>
+        <div class="phone-pair-box">
+          <div class="dlg-row">
+            <button id="phonePairBtn" class="btn primary" type="button">连接手机（扫码配对）</button>
+            <button id="phoneCheckBtn" class="btn" type="button">检测手机在线</button>
+            <button id="phoneForgetBtn" class="btn" type="button" disabled>忘记此手机</button>
+          </div>
+          <div id="phoneNodeStatus" class="hint-box">未配对手机：点「连接手机」显示二维码，用手机 App 扫码即可自动配置地址与模型。</div>
+        </div>
         <label class="field">主节点地址（切框 CTD / 默认修图）
           <input id="workerUrlInput" type="text" value="http://127.0.0.1:8765" placeholder="例如 http://192.168.1.105:8765 或 http://127.0.0.1:8765" />
         </label>
@@ -493,6 +501,34 @@
       <div class="dlg-foot">
         <span class="dlg-tip">设置仅保存在本机浏览器；API Key 不会上传到仓库。</span>
         <button id="saveSettingsBtn" class="btn primary">保存设置</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 手机扫码配对弹窗 -->
+  <dialog id="phonePairDialog" class="sheet-dialog phone-pair-dialog">
+    <div class="dlg">
+      <div class="dlg-head">
+        <div><span class="eyebrow">手机算力</span><h2>扫码连接手机</h2></div>
+        <button id="closePhonePairBtn" class="icon-btn" data-icon="close" aria-label="关闭"></button>
+      </div>
+      <div class="phone-pair-body">
+        <div id="phonePairQr" class="phone-qr"></div>
+        <div class="phone-pair-side">
+          <ol class="phone-pair-steps">
+            <li>手机打开 Open Translator 节点 App，点「扫码配对」扫左边二维码</li>
+            <li>首次连接会自动把 CTD / LaMa 模型从电脑传到手机（约 300MB，只传一次）</li>
+            <li>配对完成后地址与令牌自动填好，切框 / 修图自动走手机算力</li>
+          </ol>
+          <div class="hint-box"><span id="phoneModelsHint">模型状态：读取中…</span></div>
+          <button id="phoneModelsPrepareBtn" class="btn small ghost hidden" type="button">准备模型（电脑端下载缺失项）</button>
+        </div>
+      </div>
+      <div id="phonePairStatus" class="hint-box">正在生成配对二维码…</div>
+      <div class="dlg-foot">
+        <span class="dlg-tip">仅限同一局域网；配对码 10 分钟内有效且只能用一次。</span>
+        <button id="phonePairRefreshBtn" class="btn" type="button">重新生成二维码</button>
+        <button id="phonePairCancelBtn" class="btn primary" type="button">关闭</button>
       </div>
     </div>
   </dialog>

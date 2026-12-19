@@ -8,9 +8,12 @@ import { guessMimeType, runDeepSeekOcr } from './ocr/deepseek-ocr.js';
 import { runBubbleOcr } from './ocr/bubble-ocr.js';
 import { parseCollageOcrText } from './ocr/collage.js';
 import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from './translate/deepseek-chat.js';
-import { networkInterfaces } from 'node:os';
+import { hostname, networkInterfaces } from 'node:os';
 import { checkWorkerHealth, cropWithWorker, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
 import { ProjectStore } from './storage/project-store.js';
+import { createPhonePairing, renderQrSvg } from './phone-pairing.js';
+import { createPairChannel } from './phone-channel.js';
+import { createModelLibrary } from './phone-models.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const ROOT_DIR = resolve(__dirname, '..');
@@ -69,10 +72,44 @@ async function readJsonBody(req, maxBytes = 60 * 1024 * 1024) {
   return raw ? JSON.parse(raw) : {};
 }
 
-export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {}) {
+export function createAppServer({
+  projectsDir = join(ROOT_DIR, 'projects'),
+  dataDir = process.env.OT_DATA_DIR || join(ROOT_DIR, 'data'),
+  modelsDir = process.env.OT_MODELS_DIR || join(ROOT_DIR, 'worker', 'models'),
+} = {}) {
   const store = new ProjectStore(projectsDir);
+  const pairing = createPhonePairing({ dataFile: join(dataDir, 'phone-node.json') });
+  const models = createModelLibrary({ modelsDir });
+  let phoneChannel = null;
 
-  return createServer(async (req, res) => {
+  async function closePhoneChannel(reason = 'closed') {
+    const ch = phoneChannel;
+    phoneChannel = null;
+    if (ch) await ch.close(reason);
+    pairing.cancelOffer();
+  }
+
+  async function startPhoneChannel() {
+    await closePhoneChannel('restart');
+    const ch = createPairChannel({
+      pairing,
+      models,
+      preferredPort: Number(process.env.OT_PAIR_PORT) || 8766,
+      onClosed: () => {
+        if (phoneChannel === ch) phoneChannel = null;
+        pairing.cancelOffer();
+      },
+    });
+    phoneChannel = ch;
+    try {
+      return await ch.start();
+    } catch (err) {
+      if (phoneChannel === ch) phoneChannel = null;
+      throw err;
+    }
+  }
+
+  const appServer = createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
       const path = url.pathname;
@@ -285,6 +322,54 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
           'Cache-Control': 'no-cache',
         });
         return res.end(buf);
+      }
+
+      // 7b. 手机算力节点：扫码配对 + 模型分发（单节点、懒人接入）
+      if (method === 'POST' && path === '/api/phone/pair/start') {
+        const port = await startPhoneChannel();
+        const offer = pairing.createOffer({ port, serverName: hostname() });
+        const modelsList = await models.manifest();
+        return sendJson(res, 200, {
+          ok: true,
+          port,
+          ips: offer.ips,
+          serverName: offer.serverName,
+          expiresAt: offer.expiresAt,
+          qrPayload: offer.qrPayload,
+          qrSvg: renderQrSvg(offer.qrPayload),
+          models: modelsList,
+        });
+      }
+      if (method === 'POST' && path === '/api/phone/pair/cancel') {
+        await closePhoneChannel('cancelled');
+        return sendJson(res, 200, { ok: true });
+      }
+      if (method === 'GET' && path === '/api/phone/status') {
+        const offer = pairing.currentOffer();
+        const node = pairing.getNode();
+        const modelsList = await models.manifest();
+        const chInfo = phoneChannel ? phoneChannel.info() : null;
+        return sendJson(res, 200, {
+          paired: Boolean(node),
+          node,
+          channel: chInfo && chInfo.active
+            ? { active: true, port: chInfo.port, expiresAt: offer?.expiresAt || null, claimed: Boolean(chInfo.claimedAt) }
+            : { active: false },
+          offer: offer && pairing.offerValid()
+            ? { ips: offer.ips, port: offer.port, serverName: offer.serverName, expiresAt: offer.expiresAt }
+            : null,
+          models: modelsList,
+        });
+      }
+      if (method === 'POST' && path === '/api/phone/forget') {
+        await closePhoneChannel('forget');
+        pairing.forget();
+        return sendJson(res, 200, { ok: true });
+      }
+      if (method === 'POST' && path === '/api/models/ensure') {
+        const body = await readJsonBody(req);
+        const modelsList = await models.ensure(Array.isArray(body.names) ? body.names : null);
+        return sendJson(res, 200, { ok: true, models: modelsList });
       }
 
       // 8. 整页云端 OCR（保留兼容）
@@ -508,6 +593,11 @@ export function createAppServer({ projectsDir = join(ROOT_DIR, 'projects') } = {
       return sendJson(res, status, { error: err.message || 'Internal Server Error' });
     }
   });
+  appServer.on('close', () => {
+    if (phoneChannel) phoneChannel.close('server-close').catch(() => {});
+    phoneChannel = null;
+  });
+  return appServer;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

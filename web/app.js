@@ -156,6 +156,19 @@ const els = {
 
   helpDialog: document.getElementById('helpDialog'),
   closeHelpBtn: document.getElementById('closeHelpBtn'),
+
+  phonePairBtn: document.getElementById('phonePairBtn'),
+  phoneCheckBtn: document.getElementById('phoneCheckBtn'),
+  phoneForgetBtn: document.getElementById('phoneForgetBtn'),
+  phoneNodeStatus: document.getElementById('phoneNodeStatus'),
+  phonePairDialog: document.getElementById('phonePairDialog'),
+  closePhonePairBtn: document.getElementById('closePhonePairBtn'),
+  phonePairQr: document.getElementById('phonePairQr'),
+  phonePairStatus: document.getElementById('phonePairStatus'),
+  phoneModelsHint: document.getElementById('phoneModelsHint'),
+  phoneModelsPrepareBtn: document.getElementById('phoneModelsPrepareBtn'),
+  phonePairRefreshBtn: document.getElementById('phonePairRefreshBtn'),
+  phonePairCancelBtn: document.getElementById('phonePairCancelBtn'),
 };
 
 // 界面风格：studio（新版）| classic（经典 Editorial 纸感）
@@ -369,6 +382,99 @@ async function refreshWorkerHealth(quiet = true, override = null) {
     if (!quiet) els.workerStatusBox.textContent = `连接失败: ${err.message}`;
     return null;
   }
+}
+
+let phonePollTimer = null;
+let phonePairStartedAt = 0;
+
+/** 手机算力（懒人接入）：状态行与模型清单渲染 */
+async function refreshPhoneNodeStatus() {
+  if (!els.phoneNodeStatus) return null;
+  try {
+    const st = await api('/api/phone/status');
+    if (st.paired && st.node) {
+      els.phoneNodeStatus.textContent = `已配对手机：${st.node.device || '手机'} · http://${st.node.ip}:${st.node.port}（节点版本 ${st.node.version || '未知'}）`;
+      if (els.phoneForgetBtn) els.phoneForgetBtn.disabled = false;
+    } else {
+      els.phoneNodeStatus.textContent = '未配对手机：点「连接手机」显示二维码，用手机 App 扫码即可自动配置地址与模型。';
+      if (els.phoneForgetBtn) els.phoneForgetBtn.disabled = true;
+    }
+    return st;
+  } catch (err) {
+    els.phoneNodeStatus.textContent = `手机配对状态获取失败：${err.message}`;
+    return null;
+  }
+}
+
+function renderPhoneModels(models) {
+  if (!els.phoneModelsHint) return;
+  const parts = (models || []).map((m) => `${m.label} ${m.exists ? '已就绪' : (m.downloading ? `下载中 ${m.total ? Math.floor((m.received / m.total) * 100) + '%' : '…'}` : '缺失')}`);
+  els.phoneModelsHint.textContent = `模型状态：${parts.join(' · ') || '无'}`;
+  if (els.phoneModelsPrepareBtn) {
+    const missing = (models || []).some((m) => !m.exists && !m.downloading);
+    els.phoneModelsPrepareBtn.classList.toggle('hidden', !missing);
+  }
+}
+
+function stopPhonePolling() {
+  if (phonePollTimer) { clearInterval(phonePollTimer); phonePollTimer = null; }
+}
+
+function startPhonePolling() {
+  stopPhonePolling();
+  phonePollTimer = setInterval(async () => {
+    let st;
+    try { st = await api('/api/phone/status'); } catch { return; }
+    renderPhoneModels(st.models);
+    if (st.paired && st.node && Number(st.node.pairedAt || 0) >= phonePairStartedAt - 3000) {
+      stopPhonePolling();
+      // 配对成功：自动填入节点地址与令牌（之后切框/修图自动走手机）
+      state.settings.workerUrl = `http://${st.node.ip}:${st.node.port}`;
+      state.settings.inpaintWorkerUrl = '';
+      state.settings.workerToken = st.node.token || '';
+      saveSettingsToStorage(state.settings);
+      els.workerUrlInput.value = state.settings.workerUrl;
+      els.inpaintWorkerUrlInput.value = '';
+      els.workerTokenInput.value = state.settings.workerToken;
+      els.phonePairStatus.textContent = `已连接手机：${st.node.device || '手机'}（${st.node.ip}:${st.node.port}），地址与令牌已自动填好，之后切框/修图自动走手机算力。`;
+      showToast(`手机已连接：${st.node.device || st.node.ip}`, 'success');
+      refreshPhoneNodeStatus();
+      refreshWorkerHealth(false);
+      setTimeout(() => { if (els.phonePairDialog?.open) els.phonePairDialog.close(); }, 900);
+    } else if (st.offer && Number(st.offer.expiresAt || 0) > 0 && Number(st.offer.expiresAt) < Date.now()) {
+      els.phonePairStatus.textContent = '二维码已过期，请点「重新生成二维码」。';
+    }
+  }, 1500);
+}
+
+async function startPhonePairing() {
+  stopPhonePolling();
+  phonePairStartedAt = Date.now();
+  els.phonePairQr.innerHTML = '';
+  delete els.phonePairQr.dataset.payload;
+  els.phonePairStatus.textContent = '正在生成配对二维码…';
+  try {
+    const res = await api('/api/phone/pair/start', { method: 'POST', body: JSON.stringify({}) });
+    els.phonePairQr.innerHTML = res.qrSvg;
+    els.phonePairQr.dataset.payload = res.qrPayload;
+    renderPhoneModels(res.models);
+    els.phonePairStatus.textContent = `请用手机 App 扫码（电脑地址 ${(res.ips || []).join(' / ')}，端口 ${res.port}，二维码 10 分钟内有效）`;
+    startPhonePolling();
+  } catch (err) {
+    els.phonePairStatus.textContent = `生成配对二维码失败：${err.message}`;
+  }
+}
+
+async function closePhonePairDialog() {
+  stopPhonePolling();
+  try { await api('/api/phone/pair/cancel', { method: 'POST', body: JSON.stringify({}) }); } catch { /* ignore */ }
+  if (els.phonePairDialog?.open) els.phonePairDialog.close();
+}
+
+async function openPhonePairDialog() {
+  if (!els.phonePairDialog) return;
+  if (!els.phonePairDialog.open) els.phonePairDialog.showModal();
+  await startPhonePairing();
 }
 
 async function refreshProjects(selectId = null) {
@@ -1725,7 +1831,44 @@ function bindEvents() {
     await refreshWorkerHealth(false, probe);
   });
 
-  els.settingsBtn.addEventListener('click', () => els.settingsDialog.showModal());
+  els.phonePairBtn?.addEventListener('click', openPhonePairDialog);
+  els.phonePairRefreshBtn?.addEventListener('click', () => startPhonePairing());
+  els.closePhonePairBtn?.addEventListener('click', closePhonePairDialog);
+  els.phonePairCancelBtn?.addEventListener('click', closePhonePairDialog);
+  els.phonePairDialog?.addEventListener('cancel', (e) => { e.preventDefault(); closePhonePairDialog(); });
+  els.phoneCheckBtn?.addEventListener('click', async () => {
+    els.workerStatusBox.textContent = '正在检测手机/视觉节点…';
+    await refreshWorkerHealth(false);
+  });
+  els.phoneForgetBtn?.addEventListener('click', async () => {
+    const ok = await showModalConfirm({ title: '忘记此手机', message: '将清除电脑端已配对的手机节点记录（不影响手机端），确定吗？', confirmText: '忘记', danger: true });
+    if (!ok) return;
+    try {
+      await api('/api/phone/forget', { method: 'POST', body: JSON.stringify({}) });
+      showToast('已清除手机配对记录', 'info');
+      refreshPhoneNodeStatus();
+    } catch (err) {
+      showToast(`清除失败: ${err.message}`, 'error');
+    }
+  });
+  els.phoneModelsPrepareBtn?.addEventListener('click', async () => {
+    try {
+      const res = await api('/api/models/ensure', { method: 'POST', body: JSON.stringify({}) });
+      renderPhoneModels(res.models);
+      showToast('已开始下载缺失模型，下载完成后再让手机继续配对', 'info', 4200);
+      const timer = setInterval(async () => {
+        try {
+          const st = await api('/api/phone/status');
+          renderPhoneModels(st.models);
+          if (!st.models.some((m) => m.downloading)) clearInterval(timer);
+        } catch { clearInterval(timer); }
+      }, 1500);
+    } catch (err) {
+      showToast(`下载模型失败: ${err.message}`, 'error');
+    }
+  });
+
+  els.settingsBtn.addEventListener('click', () => { els.settingsDialog.showModal(); refreshPhoneNodeStatus(); });
   els.closeSettingsBtn.addEventListener('click', () => els.settingsDialog.close());
   els.fetchModelsBtn.addEventListener('click', async () => {
     const baseUrl = els.baseUrlInput.value.trim() || 'https://api.deepseek.com';
@@ -1943,7 +2086,7 @@ async function init() {
     : '服务端未配置 .env 密钥，请在此填入 DeepSeek API Key。';
 
   bindEvents();
-  await Promise.all([refreshProjects(), refreshWorkerHealth(true)]);
+  await Promise.all([refreshProjects(), refreshWorkerHealth(true), refreshPhoneNodeStatus()]);
   const apiHintBtn = document.getElementById('apiHintBtn');
   const needsKey = !health.hasEnvKey && !state.settings.apiKey;
   apiHintBtn?.classList.toggle('hidden', !needsKey);

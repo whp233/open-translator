@@ -21,7 +21,7 @@
 ## 明确不做（提了直接否）
 
 - 手机全栈 / 手机 detect / 手机 crops / 手机排版 / 手机导出成品 / 手机全流程 UI
-- 调度层、配对、二维码、网关、故障转移、自适应选路
+- 调度层、多节点配对/网关、故障转移、自适应选路（ADR-16 修订：允许单节点扫码配对 + 仅配对窗口开启的临时配对/模型分发通道，见 `docs/PHONE_NODE_DESIGN.md`）
 - QNN·HTP / NNAPI / OpenVINO / 4GB 上跑 SD / 老 Intel 的 INT8 量化
 - 让 VLM 输出几何坐标
 - 在 M0 未通过（R-09）前增加新功能（修 bug、补测试、文档、度量除外）
@@ -57,7 +57,7 @@ M0 度量 → M1 修图路由（白泡直填/纹理 MI-GAN/拟声只遮字）→
 
 ## 当前状态与已知差距（2026-12-19）
 
-- 已落地：决策文档、仓库收口、M0 样本+脚本+基线报告、浏览器白泡分类与 flat 直填首版、自动排版断行引擎（`web/js/typeset.js` 动态规划断行：Intl.Segmenter 词边界 + 禁则 + 标点优先 + 列均衡 + 标点挤压；`scripts/lib/layout-metrics.mjs` 复用同一引擎；见 `docs/TYPESETTING.md`）、前端工作台重构、Studio 主题（默认）+ 经典主题（`classic.html`/`classic.css`，设置里可切换）、M2 复核体验（待复核队列 + 键盘判定 J/K/A/Q/Shift+A + 接受本页；`docs/UI_REDESIGN.md` M2 段）、OCR 机制重设计（ADR-11–15：默认逐块单泡识别 + 裁图缓存/空白跳过；批量拼版降级为实验开关，真实本子实测不稳；视觉节点裁块只列拆不拆行、单框复读/截断保护、截断判空后补 1 次；无对白页 `noText` 不阻塞批量；见 `docs/OCR_PIPELINE.md`）。
-- 过渡期遗留：`worker/server.py` 仍可在 PC 跑 CTD/LaMa；旧 UI 分支 `feat/ui-redesign`/`redesign-ui` 已清理；`review/luna-ui-fixes` 的调度/手机等超范围功能未合入 main。
-- 未验证：MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准、M2 验收目标「单页人工 ≤30 秒」（未计时实测）。
+- 已落地：决策文档、仓库收口、M0 样本+脚本+基线报告、浏览器白泡分类与 flat 直填首版、自动排版断行引擎（`web/js/typeset.js` 动态规划断行：Intl.Segmenter 词边界 + 禁则 + 标点优先 + 列均衡 + 标点挤压；`scripts/lib/layout-metrics.mjs` 复用同一引擎；见 `docs/TYPESETTING.md`）、前端工作台重构、Studio 主题（默认）+ 经典主题（`classic.html`/`classic.css`，设置里可切换）、M2 复核体验（待复核队列 + 键盘判定 J/K/A/Q/Shift+A + 接受本页；`docs/UI_REDESIGN.md` M2 段）、OCR 机制重设计（ADR-11–15：默认逐块单泡识别 + 裁图缓存/空白跳过；批量拼版降级为实验开关，真实本子实测不稳；视觉节点裁块只列拆不拆行、单框复读/截断保护、截断判空后补 1 次；无对白页 `noText` 不阻塞批量；见 `docs/OCR_PIPELINE.md`）、手机算力懒人接入电脑侧（ADR-16：二维码配对 + 临时配对/模型分发通道 + 模型库 sha256 流式下载 + 设置入口/弹窗/自动回填；假手机节点沙盒 E2E 13/13；见 `docs/PHONE_NODE_DESIGN.md`）。
+- 过渡期遗留：`worker/server.py` 仍可在 PC 跑 CTD/LaMa；旧 UI 分支 `feat/ui-redesign`/`redesign-ui` 已清理；`review/luna-ui-fixes` 的调度/手机等超范围功能未合入 main；`feat/phone-host` 分支保留为归档（只按文件裁剪移植，安卓 App 与 CI 出包未做）。
+- 未验证：MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准、M2 验收目标「单页人工 ≤30 秒」（未计时实测）、手机扫码配对真机流程（安卓 App 未移植，浏览器直连数据面未接入 `web/app.js`）。
 - 诚实原则：报告与提交里区分“实测”“夹具校准”“未测”，不要混写。
