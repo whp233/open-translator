@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  layoutMangaText, tokenizeText, canBreakBetween, autoFitBoxFont,
+  LINE_START_FORBIDDEN, LINE_END_FORBIDDEN,
+} from '../web/js/typeset.js';
+
+const FS = 22;
+const CS = FS * 1.05;
+const vertical = (text, cells) => layoutMangaText({ text, writingMode: 'vertical', fontSize: FS, maxAdvance: CS * cells });
+const horizontal = (text, cells) => layoutMangaText({ text, writingMode: 'horizontal', fontSize: FS, maxAdvance: FS * cells });
+const texts = (layout) => layout.lines.map((line) => line.map((t) => t.text).join(''));
+
+test('分词：英文数字串与成对标点保持为整体', () => {
+  const toks = tokenizeText('OK，2024年见！？');
+  assert.deepEqual(toks.map((t) => t.text), ['OK', '，', '2024', '年', '见', '！？']);
+  assert.equal(toks[0].kind, 'latin');
+  assert.equal(toks[2].kind, 'latin');
+  assert.equal(toks[5].kind, 'pair');
+});
+
+test('禁则：行首不落句读/闭括号，行尾不落开括号（竖排/横排）', () => {
+  const samples = [
+    '今天天气很好，我们一起去天台吧。',
+    '「等一下！」她喊道，别走！',
+    '真的吗！？太好了！！',
+    '（注：明天休息）请见谅。',
+    '他说：「放学后在天台等你哦，别迟到啦。」',
+    '这是2024年的约定，OK？',
+    '等等……你刚才说什么？',
+    'A、B、C都是候选，选哪个？',
+  ];
+  for (const text of samples) {
+    for (const layout of [vertical, horizontal]) {
+      for (let cells = 3; cells <= 8; cells++) {
+        const res = layout(text, cells);
+        assert.equal(texts(res).join(''), text, `字符不应丢失: ${text}`);
+        for (const line of texts(res)) {
+          if (!line) continue;
+          const chars = Array.from(line);
+          assert.ok(!LINE_START_FORBIDDEN.has(chars[0]), `行首出现禁则字符 "${chars[0]}"：${text} -> ${line}`);
+          assert.ok(!LINE_END_FORBIDDEN.has(chars[chars.length - 1]), `行尾出现禁则字符：${text} -> ${line}`);
+        }
+      }
+    }
+  }
+});
+
+test('canBreakBetween 拒绝行首句读与行尾开括号', () => {
+  assert.equal(canBreakBetween({ text: '好' }, { text: '，' }), false);
+  assert.equal(canBreakBetween({ text: '「' }, { text: '等' }), false);
+  assert.equal(canBreakBetween({ text: '好' }, { text: '，' === '，' ? '我' : '我' }), true);
+});
+
+test('语义断句：优先在标点后断开，不把句子切成碎块', () => {
+  const v = vertical('今天天气很好，我们一起去天台吧。', 7);
+  assert.deepEqual(texts(v), ['今天天气很好，', '我们一起去', '天台吧。']);
+  const h = horizontal('今天天气很好，我们一起去天台吧。', 7);
+  assert.deepEqual(texts(h), ['今天天气很好，', '我们一起去', '天台吧。']);
+});
+
+test('词边界：不把「一起去」拆到两列（Intl.Segmenter 可用时）', () => {
+  const v = vertical('我们一起去', 4);
+  const lines = texts(v);
+  assert.ok(lines.every((line) => !line.startsWith('起')), `不应把「一起去」拆开：${lines.join(' | ')}`);
+  assert.ok(lines.join('') === '我们一起去');
+});
+
+test('数量词尽量不拆：2024 年留在同一列', () => {
+  const v = vertical('2024年见！', 4);
+  assert.ok(texts(v)[0].startsWith('2024年'), `2024年不应拆开：${texts(v).join(' | ')}`);
+});
+
+test('行/列均衡：没有孤字尾列', () => {
+  const lines = texts(vertical('一二三四五六七八九十', 4));
+  assert.equal(lines.join(''), '一二三四五六七八九十');
+  assert.ok(lines.length >= 3);
+  for (const line of lines) assert.ok(Array.from(line).length >= 2, `出现孤字列：${lines.join(' | ')}`);
+  assert.ok(lines[lines.length - 1].length >= 2);
+});
+
+test('极端窄框：过度超长英文词可退化拆分且不丢字', () => {
+  const res = vertical('Supercalifragilistic', 3);
+  assert.equal(texts(res).join(''), 'Supercalifragilistic');
+  assert.ok(res.lines.length >= 3);
+});
+
+test('强制换行：\\n 固定断列/断行', () => {
+  const v = vertical('第一句\n第二句', 5);
+  assert.deepEqual(texts(v), ['第一句', '第二句']);
+  const h = horizontal('第一句\n第二句', 5);
+  assert.deepEqual(texts(h), ['第一句', '第二句']);
+});
+
+test('标点挤压：行尾句读可压缩到列内，不挤到下一列开头', () => {
+  const res = layoutMangaText({ text: '你们好，', writingMode: 'vertical', fontSize: FS, maxAdvance: CS * 3.6 });
+  assert.deepEqual(texts(res), ['你们好，']);
+  const last = res.lines[0][res.lines[0].length - 1];
+  assert.equal(last.squeezed, true);
+  const total = res.lines[0].reduce((sum, t) => sum + t.advance, 0);
+  assert.ok(total <= CS * 3.6 + 1e-6);
+});
+
+test('autoFitBoxFont：新断行引擎下字号不溢出气泡可用区域', () => {
+  const box = {
+    x: 0.1, y: 0.1, w: 0.2, h: 0.16, writingMode: 'vertical', preset: 'dialogue',
+    lineHeight: 1.2, fontSize: 22,
+    translatedText: '这是一段比较长的竖排译文，需要缩小字号才能完整放进气泡里。',
+  };
+  autoFitBoxFont(box, 1000, 1500);
+  assert.ok(box.fontSize >= 12 && box.fontSize <= 26);
+  const bw = box.w * 1000;
+  const bh = box.h * 1500;
+  const st = { lineHeight: 1.2 };
+  const layout = layoutMangaText({
+    text: box.translatedText, writingMode: 'vertical', fontSize: box.fontSize, lineHeight: st.lineHeight,
+    maxAdvance: Math.max(box.fontSize * 1.05, bh - Math.max(12, bh * 0.16)),
+  });
+  assert.ok(layout.lines.length * box.fontSize * st.lineHeight <= Math.max(box.fontSize, bw - Math.max(12, bw * 0.16)) + 1e-6);
+});

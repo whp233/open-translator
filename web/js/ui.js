@@ -207,7 +207,7 @@ export function renderBoxList(els) {
         </label>
         <label class="box-field">
           <span class="box-field-label">译文</span>
-          <textarea class="dst" rows="2" data-field="translatedText" placeholder="中文译文（Ctrl+Enter 标记已校并跳下一框）">${escapeHtml(b.translatedText || '')}</textarea>
+          <textarea class="dst" rows="2" data-field="translatedText" placeholder="中文译文（换行 = 手动断列/断行 · Ctrl+Enter 标记已校并跳下一框）">${escapeHtml(b.translatedText || '')}</textarea>
         </label>
         <footer class="box-foot">
           <span class="box-note ${b.note ? '' : 'hidden'}">${escapeHtml(b.note || '')}</span>

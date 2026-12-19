@@ -1,28 +1,10 @@
 /**
- * 与 web/js/typeset.js 同公式的纯 Node 排版溢出估算（零依赖）。
- * CJK/全角字符按 1em 计，ASCII 字母数字按 0.56em、空格 0.3em 计；
- * 仅供 verify-report 在 Node 中检查溢出，不用于实际绘制。
+ * 与 web/js/typeset.js 共用同一套断行引擎的纯 Node 溢出估算（零依赖）。
+ * 不再自己维护第二套断行公式，避免浏览器排版与度量口径漂移。
  */
-export function tokenizeVertical(text) {
-  const tokens = [];
-  const regex = /(！？|!\?|!!|\?\?|\d{2})|([\s\S])/g;
-  let m;
-  while ((m = regex.exec(String(text || ''))) !== null) {
-    if (m[1]) tokens.push({ text: m[1], tcy: true });
-    else tokens.push({ text: m[2], tcy: false });
-  }
-  return tokens;
-}
+import { layoutMangaText } from '../../web/js/typeset.js';
 
-export function estimateTextWidth(text, fontSize) {
-  let w = 0;
-  for (const ch of Array.from(String(text || ''))) {
-    if (ch === ' ') w += fontSize * 0.3;
-    else if (/[\u0000-\u00ff]/.test(ch)) w += fontSize * 0.56;
-    else w += fontSize;
-  }
-  return w;
-}
+export { tokenizeVertical, estimateTextWidth, tokenizeText, layoutMangaText } from '../../web/js/typeset.js';
 
 export function measureBoxOverflow(box, canvasW, canvasH) {
   const bw = box.w * canvasW;
@@ -33,35 +15,29 @@ export function measureBoxOverflow(box, canvasW, canvasH) {
   if (!text) return { overflow: false, neededW: 0, neededH: 0 };
 
   if (box.writingMode === 'vertical') {
-    const lineStep = fontSize * lineHeight;
     const charStep = fontSize * 1.05;
-    const maxTokensPerCol = Math.max(1, Math.floor((bh - 8) / charStep));
-    let cols = 0;
-    for (const para of text.split(/\n/)) {
-      const toks = tokenizeVertical(para);
-      cols += Math.max(1, Math.ceil(toks.length / maxTokensPerCol));
-    }
-    const neededW = cols * lineStep;
+    const lineStep = fontSize * lineHeight;
+    const layout = layoutMangaText({
+      text,
+      writingMode: 'vertical',
+      fontSize,
+      lineHeight,
+      maxAdvance: Math.max(charStep, bh - 8),
+    });
+    const neededW = layout.lines.length * lineStep;
     return { overflow: neededW > bw + 4, neededW, neededH: 0 };
   }
 
   const lineStep = fontSize * (lineHeight + 0.05);
-  const maxW = Math.max(fontSize, bw - 8);
-  const lines = [];
-  for (const para of text.split(/\n/)) {
-    let cur = '';
-    for (const ch of Array.from(para)) {
-      if (estimateTextWidth(cur + ch, fontSize) > maxW && cur) {
-        lines.push(cur);
-        cur = ch;
-      } else {
-        cur += ch;
-      }
-    }
-    if (cur || !para) lines.push(cur);
-  }
-  const neededH = lines.length * lineStep;
-  return { overflow: neededH > bh + 4, neededW: 0, neededH, lines: lines.length };
+  const layout = layoutMangaText({
+    text,
+    writingMode: 'horizontal',
+    fontSize,
+    lineHeight,
+    maxAdvance: Math.max(fontSize, bw - 8),
+  });
+  const neededH = layout.lines.length * lineStep;
+  return { overflow: neededH > bh + 4, neededW: 0, neededH, lines: layout.lines.length };
 }
 
 /** 缺字检测：替换符 U+FFFD 与 Unicode 私用区字符，或运行产物显式记录的 missingGlyphs */

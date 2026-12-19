@@ -10,6 +10,7 @@
 - **队列 + 复核的工作台**：左侧页面队列（「待复核」筛选 + 每页存疑/未译/待校计数），画布上方四步流程条，中间画布详情，右侧翻校 / 排版 / 术语面板；键盘 J/K 切框、A 标已校并跳下一框、Q 标存疑、Shift+A（或「接受」按钮）接受本页；支持浅色（默认）与深色，并可在设置里切换「界面风格」：**Studio（新版默认）** 或 **经典（Editorial 纸感）**。
 - **浏览器零传输修图**：纯白气泡由浏览器直接分类并像素级填白（`web/js/white-bubble.js`），0 次模型调用；网点 / 纹理 / 拟声框才需要视觉节点。
 - **云端 OCR + 翻译**：默认逐泡（逐块）识别保证归属与准确率（视觉节点只列拆不拆行、单框复读/截断保护并在截断判空后补 1 次、裁图缓存、空白跳过、无对白页自动跳过、单框重识）；设置里可选“批量拼版 OCR（实验）”把一框一块的页面拼成一张少计费页（段落数不符自动退回逐块，实测真实本子不稳）；整页上下文初翻、术语表与作品背景；键值只留在本机浏览器或服务端 `.env`。
+- **漫画气泡断行引擎**：竖排/横排共用动态规划断行——中文词边界（Intl.Segmenter）、禁则（行首不落句读、行尾不放开括号）、标点优先断句、列/行均衡避免孤字、行尾标点可压缩、译文里换行可手动断列；浏览器绘制与 M0 度量共用同一引擎（见 `docs/TYPESETTING.md`）。
 - **可计算的质量**：M0 五指标（回填率 / 译文覆盖率 / 残字率 / 嵌字溢出率 / 缺字率）一条命令出改前/改后对照表。
 - **零运行时依赖**：Node 18.18+（推荐 24）直接运行，无构建步骤、无 npm 运行时依赖；前端是原生 ES Modules + Canvas 2D。
 
@@ -43,7 +44,7 @@ npm start                     # http://127.0.0.1:3210
 
 ```bash
 npm run verify:m0         # 终端对照表 + gallery-test/reports/m0-report.md
-npm test                  # 40 项单测（含 M0 口径、PNG 编解码、P0 数据保护、OCR 批量拼版与模拟云端链路、无对白页/截断重试、复核队列）
+npm test                  # 51 项单测（含 M0 口径、PNG 编解码、P0 数据保护、OCR 批量拼版与模拟云端链路、无对白页/截断重试、复核队列、排版断行引擎）
 ```
 
 当前基线（详见 [docs/M0_METRICS.md](docs/M0_METRICS.md) 与 [gallery-test/reports/m0-report.md](gallery-test/reports/m0-report.md)）：
@@ -61,7 +62,7 @@ npm test                  # 40 项单测（含 M0 口径、PNG 编解码、P0 �
 ## 测试与验证脚本
 
 ```bash
-npm test                                   # node --test（40 项）
+npm test                                   # node --test（51 项）
 npm run verify-ocr                         # OCR 响应解析冒烟
 npm run verify:m0                          # M0 对照表
 npm run verify:m0:refresh                  # 重新生成样张/夹具/after 实测（需 python3 + PIL + playwright）
@@ -89,6 +90,7 @@ projects/                本地工程数据（不入库）
 - [CLAUDE.md](CLAUDE.md) — 给后续 Agent 的约束与工作手册
 - [docs/M0_METRICS.md](docs/M0_METRICS.md) — 五指标口径、样张协议、复现命令
 - [docs/OCR_PIPELINE.md](docs/OCR_PIPELINE.md) — OCR 批量拼版、计费口径、准确率保护与验证状态
+- [docs/TYPESETTING.md](docs/TYPESETTING.md) — 自动排版与断行引擎（禁则/词边界/标点优先/均衡/标点挤压）
 - [docs/UI_REDESIGN.md](docs/UI_REDESIGN.md) — 前端重构与 Studio / 经典两套主题的信息架构说明
 - [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md) — 产品与引擎原则
 - [docs/PHONE_COMPUTE_NODE.md](docs/PHONE_COMPUTE_NODE.md) — 手机 / 局域网视觉节点部署（过渡期）
