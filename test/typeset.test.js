@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   layoutMangaText, tokenizeText, canBreakBetween, autoFitBoxFont,
   LINE_START_FORBIDDEN, LINE_END_FORBIDDEN,
+  classifyPunct, isPunctChar, PUNCT_CLASS, VERTICAL_FORMS,
+  resolveBoxStyle, emphasisRanges, TEXT_STYLES,
 } from '../web/js/typeset.js';
 
 const FS = 22;
@@ -92,13 +94,66 @@ test('强制换行：\\n 固定断列/断行', () => {
   assert.deepEqual(texts(h), ['第一句', '第二句']);
 });
 
-test('标点挤压：行尾句读可压缩到列内，不挤到下一列开头', () => {
+test('竖排句读点占半格：行尾标点不再溢出到下一列', () => {
   const res = layoutMangaText({ text: '你们好，', writingMode: 'vertical', fontSize: FS, maxAdvance: CS * 3.6 });
   assert.deepEqual(texts(res), ['你们好，']);
   const last = res.lines[0][res.lines[0].length - 1];
-  assert.equal(last.squeezed, true);
+  // 竖排句读点本身就是半格（詰め），不需要再额外挤压
+  assert.equal(last.advance, CS * 0.5);
   const total = res.lines[0].reduce((sum, t) => sum + t.advance, 0);
   assert.ok(total <= CS * 3.6 + 1e-6);
+  assert.ok(!texts(res)[0].startsWith('，'), '标点不应被挤到下一列开头');
+});
+
+test('竖排标点分表：句读半格、成对引号与括号整格', () => {
+  const toks = vertical('好，「啊」', 6).lines.flat();
+  const comma = toks.find((t) => t.text === '，');
+  const openQuote = toks.find((t) => t.text === '「');
+  const closeQuote = toks.find((t) => t.text === '」');
+  assert.equal(comma.advance, CS * 0.5, '竖排句读点应占半格');
+  assert.equal(openQuote.advance, CS, '成对引号在竖排仍占整格');
+  assert.equal(closeQuote.advance, CS);
+});
+
+test('横排标点规则：连续标点挤压（后一个标点半格并压扁）', () => {
+  const toks = horizontal('好。」', 6).lines.flat();
+  const puncts = toks.filter((t) => t.text === '。' || t.text === '」');
+  assert.equal(puncts.length, 2);
+  assert.equal(puncts[0].advance, FS, '第一个标点保持整格');
+  assert.equal(puncts[1].advance, FS * 0.5, '连续标点应挤压成半格');
+  assert.equal(puncts[1].condensed, true);
+});
+
+test('标点分类与竖排呈现形映射', () => {
+  assert.equal(classifyPunct('「'), PUNCT_CLASS.ROTATE);
+  assert.equal(classifyPunct('『'), PUNCT_CLASS.ROTATE);
+  assert.equal(classifyPunct('（'), PUNCT_CLASS.ROTATE);
+  assert.equal(classifyPunct('。'), PUNCT_CLASS.CORNER);
+  assert.equal(classifyPunct('、'), PUNCT_CLASS.CORNER);
+  assert.equal(classifyPunct('！'), PUNCT_CLASS.CORNER);
+  assert.equal(classifyPunct('好'), PUNCT_CLASS.NORMAL);
+  assert.ok(isPunctChar('。'));
+  assert.ok(!isPunctChar('好'));
+  assert.equal(VERTICAL_FORMS['「'], '﹁');
+  assert.equal(VERTICAL_FORMS['」'], '﹂');
+  assert.equal(VERTICAL_FORMS['。'], '︑');
+  assert.equal(VERTICAL_FORMS['、'], '︐');
+  assert.equal(VERTICAL_FORMS['（'], '︵');
+});
+
+test('字形风格：实心 / 空心 / 混排与强调片段', () => {
+  assert.deepEqual(Object.keys(TEXT_STYLES).sort(), ['hollow', 'mixed', 'solid']);
+  assert.equal(resolveBoxStyle({ preset: 'dialogue' }).textStyle, 'solid');
+  const hollow = resolveBoxStyle({ preset: 'hollow' });
+  assert.equal(hollow.textStyle, 'hollow');
+  assert.equal(hollow.fillColor, '#ffffff');
+  assert.equal(hollow.strokeColor, '#111111');
+  const mixed = resolveBoxStyle({ preset: 'dialogue', textStyle: 'mixed', emphasisText: '别走' });
+  assert.equal(mixed.textStyle, 'mixed');
+  assert.equal(mixed.emphasisText, '别走');
+  assert.deepEqual(emphasisRanges('别走了', '别走'), [{ start: 0, end: 2 }]);
+  assert.deepEqual(emphasisRanges('别走了', ''), [{ start: 0, end: 1 }], '未指定强调片段时默认强调首字');
+  assert.deepEqual(emphasisRanges('', '别走'), []);
 });
 
 test('autoFitBoxFont：新断行引擎下字号不溢出气泡可用区域', () => {
@@ -117,4 +172,11 @@ test('autoFitBoxFont：新断行引擎下字号不溢出气泡可用区域', () 
     maxAdvance: Math.max(box.fontSize * 1.05, bh - Math.max(12, bh * 0.16)),
   });
   assert.ok(layout.lines.length * box.fontSize * st.lineHeight <= Math.max(box.fontSize, bw - Math.max(12, bw * 0.16)) + 1e-6);
+});
+
+test('竖排落位计划：无画布环境时回退到旋转（不丢字）', async () => {
+  const { planVerticalGlyph } = await import('../web/js/typeset.js');
+  const plan = planVerticalGlyph({ text: '「', kind: 'char' }, { fontSize: 22 });
+  assert.equal(plan.cls, PUNCT_CLASS.ROTATE);
+  assert.ok(plan.display === '「' || plan.display === '﹁');
 });

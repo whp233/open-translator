@@ -10,6 +10,27 @@ export const PRESETS = {
   thought: { fontFamily: 'serif', weight: '400', fillColor: '#222222', strokeColor: '#ffffff', strokeWidth: 2, lineHeight: 1.25 },
   shout: { fontFamily: 'heavy', weight: '900', fillColor: '#000000', strokeColor: '#ffffff', strokeWidth: 5, lineHeight: 1.15 },
   sfx: { fontFamily: 'heavy', weight: '900', fillColor: '#111111', strokeColor: '#ffffff', strokeWidth: 6, lineHeight: 1.15 },
+  // 空心字（白底黑边）：漫画里常见的「反白」强调字，与实心字混排形成层次
+  hollow: { fontFamily: 'sans', weight: '700', fillColor: '#ffffff', strokeColor: '#111111', strokeWidth: 4, lineHeight: 1.2, textStyle: 'hollow' },
+};
+
+/**
+ * 字形风格：
+ * - solid  实心字：填充色 + 描边（默认气泡体）
+ * - hollow 空心字：内部填底色、外圈粗描边（漫画「反白」字）
+ * - mixed  混排：emphasisText 命中的片段走空心，其余走实心，形成主次层次
+ */
+export const TEXT_STYLES = {
+  solid: { id: 'solid', label: '实心字', desc: '填充色实心 + 浅色描边' },
+  hollow: { id: 'hollow', label: '空心字', desc: '内部底色 + 深色粗描边（反白）' },
+  mixed: { id: 'mixed', label: '空心+实心混排', desc: '重点片段空心，其余实心' },
+};
+
+// 层次：0 无 / 1 投影 / 2 投影 + 白色描边光晕
+export const TEXT_DEPTHS = {
+  0: { id: 0, label: '无', desc: '单层文字' },
+  1: { id: 1, label: '轻投影', desc: '文字下方一层柔和投影' },
+  2: { id: 2, label: '投影+光晕', desc: '投影 + 白色外发光描边' },
 };
 
 export function resolveBoxStyle(box) {
@@ -25,6 +46,15 @@ export function resolveBoxStyle(box) {
     lineHeight: Number(box?.lineHeight) || p.lineHeight || 1.2,
     fontSize: Number(box?.fontSize) || 22,
     rotation: Number(box?.rotation) || 0,
+    // 字形风格 / 层次
+    textStyle: TEXT_STYLES[box?.textStyle] ? box.textStyle : (p.textStyle || 'solid'),
+    // 空心字固定一套「内部底色 + 外框墨色」，不跟随实心字的填充/描边，
+    // 这样在实心 / 空心之间切换时不会出现白字白底这类看不见的结果。
+    hollowFillColor: box?.hollowFillColor || '#ffffff',
+    hollowStrokeColor: box?.hollowStrokeColor || '#111111',
+    emphasisText: String(box?.emphasisText || ''),
+    textDepth: Number.isFinite(Number(box?.textDepth)) ? Number(box.textDepth) : (Number(p.textDepth) || 0),
+    shadowColor: box?.shadowColor || p.shadowColor || 'rgba(0,0,0,0.42)',
   };
 }
 
@@ -53,6 +83,47 @@ const SQUEEZABLE_END = new Set(Array.from('，。、；：！？…'));
 const AWKWARD_LINE_START = new Set(Array.from('的了着过地得吗呢吧啊呀嘛哦啦么'));
 // 介词/连词/副词留在行尾会显得半截话，断在它们后面加一点惩罚
 const AWKWARD_LINE_END = new Set(Array.from('在把被对向从到与和跟同为给让使于将就才都也还又很太更最不过但而或及以因若虽则便'));
+
+/* ============================================================
+   标点模型：横排 / 竖排分别处理
+   - 竖排 ROTATE：成对引号、括号等需要转 90°，并贴到字格右侧
+   - 竖排 CORNER：句读点（、。，：；！？）不旋转，贴到字格右上角
+   - 横排：保持水平形态，只做「连续标点挤压」
+   ============================================================ */
+
+export const PUNCT_CLASS = { NORMAL: 'normal', ROTATE: 'rotate', CORNER: 'corner' };
+
+// 竖排需要转 90° 的字形：成对引号、括号、书名号、破折号等
+const ROTATE_PUNCT = new Set(Array.from('「」『』()（）［］[]｛｝{}〈〉《》【】〔〕〖〗｟｠…‥—―–〜～ｰ－_＝＝'));
+// 竖排需要贴到字格右上角的句读点
+const CORNER_PUNCT = new Set(Array.from('、。，．：；！？'));
+// 句读点中允许挤成半格的（句号/逗号/顿号/冒号/分号）；！？保留整格，避免读感变形
+const CORNER_HALF = new Set(Array.from('、。，．：；'));
+// 开 / 闭括号：开括号贴字格右上，闭括号贴右下
+const OPEN_PUNCT = new Set(Array.from('「『（［｛〈《【〔〖｟([{<「'));
+const CLOSE_PUNCT = new Set(Array.from('」』）］｝〉》】〕〗｠)]}>」'));
+// 竖排专用 Unicode 呈现形（字体缺字时自动回退到旋转）
+export const VERTICAL_FORMS = {
+  '、': '︐', '。': '︑', '，': '︒', '：': '︓', '；': '︔', '！': '︕', '？': '︖',
+  '…': '︙', '～': '︟', '—': '︱',
+  '（': '︵', '）': '︶', '｛': '︷', '｝': '︸',
+  '《': '︻', '》': '︼', '〔': '︽', '〕': '︾', '【': '︿', '】': '﹀',
+  '「': '﹁', '」': '﹂', '『': '﹃', '』': '﹄',
+};
+
+/** 判断一个字符的标点类别（横竖排共用分类表，落位规则按排向区分）。 */
+export function classifyPunct(ch) {
+  const c = Array.from(String(ch || ''))[0] || '';
+  if (!c) return PUNCT_CLASS.NORMAL;
+  if (CORNER_PUNCT.has(c)) return PUNCT_CLASS.CORNER;
+  if (ROTATE_PUNCT.has(c)) return PUNCT_CLASS.ROTATE;
+  return PUNCT_CLASS.NORMAL;
+}
+
+/** 是否为任意标点（用于横排「连续标点挤压」）。 */
+export function isPunctChar(ch) {
+  return classifyPunct(ch) !== PUNCT_CLASS.NORMAL;
+}
 
 const BREAK_COST_WORD = 2.6; // 断在词内部（最不自然）
 const BREAK_COST_CHAR = 0.55; // 断在词与词之间
@@ -352,6 +423,10 @@ function tokenAdvanceFactory(writingMode, fontSize, measure) {
       if (tok.kind === 'latin' && Array.from(tok.text).length > 2) {
         return Math.max(charStep, measure(tok.text) + fontSize * 0.12);
       }
+      // 竖排句读点挤半格（詰め）：墨迹贴在字格右上角，后字紧跟
+      if (tok.kind === 'char' && CORNER_HALF.has(Array.from(tok.text)[0] || '')) {
+        return charStep * 0.5;
+      }
       return charStep;
     };
   }
@@ -388,6 +463,17 @@ export function layoutMangaText({
     }
     assignWordIds(tokens, para);
     for (const tok of tokens) tok.advance = tokenAdv(tok);
+    if (mode === 'horizontal') {
+      // 横排「连续标点挤压」：后一个标点只占半格，字形同步横向压扁，避免与前字重叠
+      for (let i = 1; i < tokens.length; i++) {
+        const prev = tokens[i - 1];
+        const cur = tokens[i];
+        if (cur.kind !== 'char' || prev.kind !== 'char') continue;
+        if (!isPunctChar(cur.text) || !isPunctChar(prev.text)) continue;
+        cur.advance = Math.min(cur.advance, fontSize * 0.5);
+        cur.condensed = true;
+      }
+    }
     const res = layoutParagraphTokens(tokens, limit, maxLines);
     lines.push(...res.lines);
   }
@@ -398,8 +484,239 @@ export function layoutMangaText({
    绘制
    ============================================================ */
 
-const VERTICAL_ROTATE_RE = /[—…⋯「」『』（）()~～－\-〈〉《》ー]/;
-const VERTICAL_SHIFT_RE = /[，。、；：]/;
+/* ------------------------------------------------------------
+   竖排字形落位
+   ------------------------------------------------------------ */
+
+/** 参考测量字号：墨迹盒按此字号测量后按比例缩放到实际字号 */
+const INK_REF_PX = 100;
+const inkCache = new Map();
+let inkCanvas = null;
+
+/** 量一个字符的墨迹盒（相对对齐点），字体缺字时返回 null。 */
+export function measureInkBox(ch, weight, fontCss) {
+  const key = `${weight}|${fontCss}|${ch}`;
+  if (inkCache.has(key)) return inkCache.get(key);
+  let box = null;
+  if (typeof document !== 'undefined' && ch) {
+    if (!inkCanvas) {
+      inkCanvas = document.createElement('canvas');
+      inkCanvas.width = 240;
+      inkCanvas.height = 240;
+    }
+    const ctx = inkCanvas.getContext('2d', { willReadFrequently: true });
+    // 必须铺白底再取像素：透明像素的 RGB 为 0，会被当成墨迹把整块画布算成字形
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 240, 240);
+    ctx.font = `${weight} ${INK_REF_PX}px ${fontCss}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#000';
+    ctx.fillText(ch, 120, 120);
+    const data = ctx.getImageData(0, 0, 240, 240).data;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let y = 0; y < 240; y++) {
+      for (let x = 0; x < 240; x++) {
+        if (data[(y * 240 + x) * 4] < 128) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 >= x0) box = { x0: x0 - 120, x1: x1 - 120, y0: y0 - 120, y1: y1 - 120 };
+  }
+  inkCache.set(key, box);
+  return box;
+}
+
+/** 缺字（豆腐块）判定：与私用区字符的墨迹盒一致即视为字体没有该字形。 */
+function isMissingGlyph(ch, weight, fontCss) {
+  const box = measureInkBox(ch, weight, fontCss);
+  if (!box) return true;
+  const ref = measureInkBox('\uE0FF', weight, fontCss);
+  if (!ref) return false;
+  return Math.abs(box.x0 - ref.x0) < 1.5 && Math.abs(box.x1 - ref.x1) < 1.5
+    && Math.abs(box.y0 - ref.y0) < 1.5 && Math.abs(box.y1 - ref.y1) < 1.5;
+}
+
+/**
+ * 计算竖排下一个 token 的字形与落位。
+ * 返回 { display, rotate, dx, dy, fontSize }
+ * - display：实际绘制的字符（优先 Unicode 竖排呈现形，缺字回退原字 + 旋转）
+ * - rotate：是否需要把字形顺时针转 90°
+ * - dx/dy：把墨迹摆到目标区域的位移
+ */
+export function planVerticalGlyph(token, opts = {}) {
+  const {
+    fontSize = 22,
+    weight = '600',
+    fontCss = FONT_FAMILIES.sans,
+    drawX = 0,
+    drawY = 0,
+    columnRight = 0,
+    cellTop = 0,
+    cellBottom = 0,
+  } = opts;
+  const raw = Array.from(String(token.text || ''))[0] || '';
+  const cls = classifyPunct(raw);
+  const margin = Math.max(1, fontSize * 0.06);
+  const out = { display: raw, rotate: false, dx: 0, dy: 0, fontSize, cls };
+
+  if (cls === PUNCT_CLASS.NORMAL) return out;
+
+  // 优先使用 Unicode 竖排呈现形；字体没有该字形时回退到「原字 + 旋转」
+  let display = raw;
+  const form = VERTICAL_FORMS[raw];
+  if (form && !isMissingGlyph(form, weight, fontCss)) {
+    display = form;
+  } else if (cls === PUNCT_CLASS.ROTATE) {
+    out.rotate = true;
+  }
+  out.display = display;
+
+  const box = measureInkBox(display, weight, fontCss);
+  if (!box) return out;
+  const k = fontSize / INK_REF_PX;
+  let ink = { x0: box.x0 * k, x1: box.x1 * k, y0: box.y0 * k, y1: box.y1 * k };
+  if (out.rotate) {
+    // 顺时针转 90°：(x,y) -> (-y,x)
+    ink = { x0: -box.y1 * k, x1: -box.y0 * k, y0: box.x0 * k, y1: box.x1 * k };
+  }
+
+  const isOpen = OPEN_PUNCT.has(raw);
+  const isClose = CLOSE_PUNCT.has(raw);
+  if (isOpen || isClose) {
+    // 成对引号 / 括号：贴字格右缘；开括号在格顶、闭括号在格底
+    const targetRight = columnRight - margin;
+    const dx = targetRight - drawX - ink.x1;
+    if (isClose) {
+      const targetBottom = cellBottom - margin;
+      out.dx = dx;
+      out.dy = targetBottom - drawY - ink.y1;
+    } else {
+      const targetTop = cellTop + margin;
+      out.dx = dx;
+      out.dy = targetTop - drawY - ink.y0;
+    }
+    return out;
+  }
+  if (cls === PUNCT_CLASS.CORNER) {
+    // 句读点：贴字格右上角（不旋转）
+    const targetRight = columnRight - margin;
+    out.dx = targetRight - drawX - ink.x1;
+    out.dy = cellTop - drawY - ink.y0;
+    return out;
+  }
+  // 破折号 / 竖省略号等：格内居中
+  out.dx = -(ink.x0 + ink.x1) / 2;
+  out.dy = -(ink.y0 + ink.y1) / 2;
+  return out;
+}
+
+/* ------------------------------------------------------------
+   字形风格绘制（实心 / 空心 / 混排 + 层次）
+   ------------------------------------------------------------ */
+
+/** 计算混排模式下的强调片段区间（UTF-16 偏移）。 */
+export function emphasisRanges(text, emphasisText) {
+  const s = String(text || '');
+  const key = String(emphasisText || '').trim();
+  if (!key) {
+    const first = Array.from(s)[0];
+    if (!first) return [];
+    return [{ start: 0, end: first.length }];
+  }
+  const ranges = [];
+  let from = 0;
+  while (from <= s.length) {
+    const idx = s.indexOf(key, from);
+    if (idx < 0) break;
+    ranges.push({ start: idx, end: idx + key.length });
+    from = idx + Math.max(1, key.length);
+  }
+  return ranges;
+}
+
+/** token 是否落在强调区间内（按重叠比例判定）。 */
+function tokenIsEmphasis(tok, ranges) {
+  if (!ranges || !ranges.length) return false;
+  const start = tok.start ?? 0;
+  const end = tok.end ?? start;
+  const len = Math.max(1, end - start);
+  for (const r of ranges) {
+    const overlap = Math.min(end, r.end) - Math.max(start, r.start);
+    if (overlap > 0 && overlap / len >= 0.5) return true;
+  }
+  return false;
+}
+
+/**
+ * 绘制一段字形（可带层次）。
+ * hollow=true 时走「空心字」：先粗描边再填内部底色，留下反白字框。
+ */
+function paintTextRun(c, text, st, opts = {}) {
+  const { fontSize, hollow = false, scale = 1, depth = 0 } = opts;
+  const baseFont = `${st.weight} ${fontSize}px ${st.fontCss}`;
+  c.font = baseFont;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+
+  if (depth >= 1) {
+    c.save();
+    c.fillStyle = st.shadowColor;
+    c.translate(Math.max(1, fontSize * 0.055), Math.max(1, fontSize * 0.07));
+    c.fillText(text, 0, 0);
+    c.restore();
+    c.font = baseFont;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+  }
+  if (depth >= 2) {
+    c.save();
+    c.strokeStyle = 'rgba(255,255,255,0.92)';
+    c.lineWidth = Math.max(2, fontSize * 0.14);
+    c.strokeText(text, 0, 0);
+    c.restore();
+    c.font = baseFont;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+  }
+
+  if (hollow) {
+    const hollowW = Math.max(2, st.strokeWidth * (fontSize / 22) * 1.5);
+    c.strokeStyle = st.hollowStrokeColor || st.strokeColor;
+    c.lineWidth = hollowW;
+    c.strokeText(text, 0, 0);
+    c.fillStyle = st.hollowFillColor;
+    c.fillText(text, 0, 0);
+    return;
+  }
+
+  const strokeW = Math.max(0, st.strokeWidth * scale);
+  if (strokeW > 0) {
+    c.strokeStyle = st.strokeColor;
+    c.lineWidth = strokeW;
+    c.strokeText(text, 0, 0);
+  }
+  c.fillStyle = st.fillColor;
+  c.fillText(text, 0, 0);
+}
+
+/** 该框整体是否走空心渲染。 */
+function isHollowBox(st) {
+  return st.textStyle === 'hollow';
+}
+
+/** 混排模式下某个 token 是否空心。 */
+function isHollowToken(st, tok, ranges) {
+  if (st.textStyle === 'hollow') return true;
+  if (st.textStyle !== 'mixed') return false;
+  return tokenIsEmphasis(tok, ranges);
+}
 
 export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
   const bx = box.x * canvasW;
@@ -411,9 +728,9 @@ export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
 
   const st = resolveBoxStyle(box);
   const fontSize = Math.max(10, Math.round(st.fontSize * scale));
-  const strokeW = Math.max(0, st.strokeWidth * scale);
   const rotation = st.rotation * (Math.PI / 180);
   let overflow = false;
+  const ranges = st.textStyle === 'mixed' ? emphasisRanges(text, st.emphasisText) : [];
 
   c.save();
   c.translate(bx + bw / 2, by + bh / 2);
@@ -423,9 +740,6 @@ export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.lineJoin = 'round';
-  c.fillStyle = st.fillColor;
-  c.strokeStyle = st.strokeColor;
-  c.lineWidth = strokeW;
 
   const vertical = box.writingMode === 'vertical';
   const measure = (t) => {
@@ -453,23 +767,54 @@ export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
       const colH = col.reduce((sum, tok) => sum + tok.advance, 0);
       let cursorY = -colH / 2;
       col.forEach((tok) => {
-        const y = cursorY + tok.advance / 2;
-        cursorY += tok.advance;
+        const cellTop = cursorY;
+        const cellBottom = cursorY + tok.advance;
+        const y = cellTop + tok.advance / 2;
+        cursorY = cellBottom;
+        const len = Array.from(tok.text).length;
+        const isLatin = tok.kind === 'latin';
+        const isPair = tok.kind === 'pair';
+        const runFont = (isPair || (isLatin && len <= 2))
+          ? Math.round(fontSize * 0.78)
+          : fontSize;
+
         c.save();
         c.translate(x, y);
-        c.font = baseFont;
-        const len = Array.from(tok.text).length;
-        if (tok.kind === 'pair' || (tok.kind === 'latin' && len <= 2)) {
-          c.font = `${st.weight} ${Math.round(fontSize * 0.78)}px ${st.fontCss}`;
-        } else if (tok.kind === 'latin' && len > 2) {
-          c.rotate(Math.PI / 2);
-        } else if (VERTICAL_ROTATE_RE.test(tok.text)) {
-          c.rotate(Math.PI / 2);
-        } else if (VERTICAL_SHIFT_RE.test(tok.text)) {
-          c.translate(fontSize * 0.24, -fontSize * 0.24);
+        c.font = `${st.weight} ${runFont}px ${st.fontCss}`;
+
+        let display = tok.text;
+        let rotate = false;
+        let dx = 0;
+        let dy = 0;
+        if (isPair || (isLatin && len <= 2)) {
+          // 纵中横：短英文 / 成对标点整体横排，不参与竖排标点落位
+          rotate = false;
+        } else if (isLatin) {
+          rotate = true;
+        } else {
+          const plan = planVerticalGlyph(tok, {
+            fontSize: runFont,
+            weight: st.weight,
+            fontCss: st.fontCss,
+            drawX: x,
+            drawY: y,
+            columnRight: x + fontSize / 2,
+            cellTop,
+            cellBottom,
+          });
+          display = plan.display;
+          rotate = plan.rotate;
+          dx = plan.dx;
+          dy = plan.dy;
         }
-        if (strokeW > 0) c.strokeText(tok.text, 0, 0);
-        c.fillText(tok.text, 0, 0);
+        if (dx || dy) c.translate(dx, dy);
+        if (rotate) c.rotate(Math.PI / 2);
+        paintTextRun(c, display, st, {
+          fontSize: runFont,
+          hollow: isHollowToken(st, tok, ranges),
+          scale,
+          depth: st.textDepth,
+        });
         c.restore();
       });
     });
@@ -488,10 +833,31 @@ export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
     const startY = -totalH / 2 + lineStep / 2;
     lines.forEach((line, idx) => {
       const y = startY + idx * lineStep;
-      const lineText = line.map((t) => t.text).join('');
-      c.font = baseFont;
-      if (strokeW > 0) c.strokeText(lineText, 0, y);
-      c.fillText(lineText, 0, y);
+      // 同一行内按 token 逐段绘制：混排时逐段判断实心 / 空心，连续标点按挤压后的推进量排布
+      const totalW = line.reduce((sum, tok) => sum + tok.advance, 0);
+      let x = -totalW / 2;
+      line.forEach((tok) => {
+        const w = tok.advance;
+        c.save();
+        c.translate(x + w / 2, y);
+        c.font = baseFont;
+        if (tok.condensed) {
+          // 标点挤压：按墨迹把字形摆进半格，避免与前后字重叠（不做字形变形）
+          const ink = measureInkBox(tok.text, st.weight, st.fontCss);
+          if (ink) {
+            const k = fontSize / INK_REF_PX;
+            c.translate(-(ink.x0 + ink.x1) * k / 2, 0);
+          }
+        }
+        paintTextRun(c, tok.text, st, {
+          fontSize,
+          hollow: isHollowToken(st, tok, ranges),
+          scale,
+          depth: st.textDepth,
+        });
+        c.restore();
+        x += w;
+      });
     });
   }
   c.restore();
