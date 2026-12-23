@@ -11,6 +11,7 @@ import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from '.
 import { hostname, networkInterfaces } from 'node:os';
 import { checkWorkerHealth, cropWithWorker, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
 import { ProjectStore } from './storage/project-store.js';
+import { hashText, contextSignature, lookupCache, mergeCache } from './storage/model-cache.js';
 import { createPhonePairing, renderQrSvg } from './phone-pairing.js';
 import { createPairChannel } from './phone-channel.js';
 import { createModelLibrary } from './phone-models.js';
@@ -310,6 +311,16 @@ export function createAppServer({
         return sendJson(res, 200, { page, archived });
       }
 
+      // 6c. 恢复页面存档：撤回整页后一键还原气泡 / 原文 / 译文 / 图层（0 次模型调用）
+      const restoreMatch = path.match(/^\/api\/projects\/([^/]+)\/pages\/([^/]+)\/restore$/);
+      if (restoreMatch && method === 'POST') {
+        const projectId = decodeURIComponent(restoreMatch[1]);
+        const pageId = decodeURIComponent(restoreMatch[2]);
+        const body = await readJsonBody(req);
+        const { page, restoredFrom, layers } = await store.restorePage(projectId, pageId, body.archiveId || null);
+        return sendJson(res, 200, { page, restoredFrom, layers });
+      }
+
       // 7. 访问工程内图片文件
       const fileMatch = path.match(/^\/api\/projects\/([^/]+)\/files\/(raw|auto|paint|mask)\/([^/]+)$/);
       if (fileMatch && method === 'GET') {
@@ -530,19 +541,93 @@ export function createAppServer({
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
         const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
         const model = body.model || process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat';
-        const result = await translateMangaBoxes({
-          boxes: body.boxes,
-          targetIds: body.targetIds || null,
-          prevContext: body.prevContext || [],
+
+        // 撤回后复用：按「原文 + 上下文指纹」查本页的翻译缓存。
+        // 命中缓存的框直接沿用旧译文，只有未命中的框才进模型 —— 撤回整页后重跑不重复计费。
+        let page = null;
+        let cache = null;
+        if (body.projectId && body.pageId) {
+          try {
+            const project = await store.getProject(body.projectId);
+            page = project.pages.find((p) => p.id === body.pageId) || null;
+            cache = page?.translationCache || null;
+          } catch {
+            // 缓存不可用不影响翻译主流程
+          }
+        }
+        const ctxSig = contextSignature({
           glossary: body.glossary || [],
           workContext: body.workContext || '',
-          projectName: body.projectName || '',
           stylePrompt: body.stylePrompt || '',
-          apiKey,
-          baseUrl,
-          model,
+          projectName: body.projectName || '',
         });
-        return sendJson(res, 200, result);
+        const targetIdSet = Array.isArray(body.targetIds) && body.targetIds.length
+          ? new Set(body.targetIds.map(String))
+          : null;
+        const requested = (body.boxes || []).filter((b) => !targetIdSet || targetIdSet.has(String(b.id)));
+        const cached = [];
+        const missing = [];
+        for (const b of requested) {
+          const hash = hashText(`${b.originalText || ''}\u0001${ctxSig}`);
+          const entry = lookupCache(cache, { boxId: b.id, hash });
+          if (entry && entry.hash === hash && entry.text) {
+            cached.push({ box: b, entry, hash });
+          } else {
+            missing.push(b);
+          }
+        }
+
+        let modelResult = { translations: [], usage: null };
+        if (missing.length) {
+          modelResult = await translateMangaBoxes({
+            boxes: missing,
+            targetIds: null,
+            prevContext: body.prevContext || [],
+            glossary: body.glossary || [],
+            workContext: body.workContext || '',
+            projectName: body.projectName || '',
+            stylePrompt: body.stylePrompt || '',
+            apiKey,
+            baseUrl,
+            model,
+          });
+        }
+
+        const byId = new Map((modelResult.translations || []).map((t) => [String(t.id), t]));
+        const translations = [];
+        const cacheEntries = {};
+        for (const c of cached) {
+          translations.push({ id: String(c.box.id), text: c.entry.text, note: c.entry.note || '' });
+        }
+        for (const b of missing) {
+          const hit = byId.get(String(b.id));
+          if (!hit || !hit.text) continue;
+          translations.push({ id: String(b.id), text: hit.text, note: hit.note || '' });
+          cacheEntries[String(b.id)] = {
+            hash: hashText(`${b.originalText || ''}\u0001${ctxSig}`),
+            text: hit.text,
+            note: hit.note || '',
+            updatedAt: new Date().toISOString(),
+          };
+        }
+
+        if (page && Object.keys(cacheEntries).length) {
+          const nextCache = mergeCache(cache, cacheEntries);
+          await store.updateProject(body.projectId, (proj) => {
+            const p = proj.pages.find((item) => item.id === body.pageId);
+            if (p) p.translationCache = nextCache;
+          });
+        }
+
+        return sendJson(res, 200, {
+          translations,
+          usage: modelResult.usage || null,
+          stats: {
+            requested: requested.length,
+            cached: cached.length,
+            modelCalls: missing.length,
+          },
+        });
       }
 
       // 10b. 根据作品背景与工程名自动调用世界知识提取术语表

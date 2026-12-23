@@ -288,15 +288,101 @@ export class ProjectStore {
         }
       }
 
+      // 撤回整页前先存一份「页面存档」：含气泡、原文、译文、OCR 缓存与图层文件名。
+      // 存档用于「一键恢复」，也用于撤回后重跑时复用 OCR / 翻译结果，避免重复计费。
+      const snapshot = {
+        id: `ar_${Date.now().toString(36)}_${randomUUID().slice(0, 4)}`,
+        at: new Date().toISOString(),
+        boxes: page.boxes || [],
+        ocrRawText: page.ocrRawText || '',
+        // ocrCache 保留在存档里：按裁图哈希命中，撤回后重跑 OCR 可 0 次云端调用
+        ocrCache: page.ocrCache || null,
+        translationCache: page.translationCache || null,
+        layers: {
+          auto: page.autoInpaintFile || null,
+          paint: page.paintFile || null,
+          mask: page.maskFile || null,
+        },
+      };
+      const archive = [snapshot, ...(page.archive || [])].slice(0, 5);
+      page.archive = archive;
+
       page.boxes = [];
       page.ocrRawText = '';
-      page.ocrCache = null;
+      // 注意：ocrCache 不清空 —— 撤回后重新切框会生成新的框 ID，
+      // 但裁图内容一致，按哈希仍可命中缓存。
       page.noText = false;
       page.autoInpaintFile = null;
       page.paintFile = null;
       page.maskFile = null;
       await this._writeProjectUnlocked(project);
-      return { page, archived };
+      return { page, archived, snapshot: snapshot.id };
+    });
+  }
+
+  /**
+   * 找回被归档到 .trash 的图层文件（撤回整页时图层会被移走）。
+   */
+  async _restoreLayerFile(projectId, pageId, layerType, fileName) {
+    if (!fileName) return null;
+    const dir = this.projectDir(projectId);
+    const folder = layerType === 'auto' ? 'auto' : layerType === 'paint' ? 'paint' : 'mask';
+    const target = join(dir, folder, fileName);
+    try {
+      await stat(target);
+      return fileName;
+    } catch {
+      // 文件不在原位，去 .trash 里找
+    }
+    const trashRoot = join(dir, '.trash');
+    let entries = [];
+    try {
+      entries = await readdir(trashRoot);
+    } catch {
+      return null;
+    }
+    for (const name of entries.sort().reverse()) {
+      const candidate = join(trashRoot, name, fileName);
+      try {
+        await stat(candidate);
+        await mkdir(join(dir, folder), { recursive: true });
+        await rename(candidate, target);
+        return fileName;
+      } catch {
+        // 继续找下一个归档目录
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 恢复页面存档：把撤回前的气泡、原文、译文、OCR 缓存与图层文件原样放回。
+   * 0 次模型调用；用于「撤回整页后想立刻回到之前状态」或「撤回后重跑时复用历史结果」。
+   */
+  async restorePage(projectId, pageId, archiveId = null) {
+    return this._withLock(safeId(projectId), async () => {
+      const project = await this._readProjectUnlocked(projectId);
+      const page = project.pages.find((p) => p.id === pageId);
+      if (!page) throw new Error(`找不到页面: ${pageId}`);
+      const list = Array.isArray(page.archive) ? page.archive : [];
+      const snap = archiveId ? list.find((a) => a.id === archiveId) : list[0];
+      if (!snap) throw new Error('本页没有可恢复的存档');
+
+      const auto = await this._restoreLayerFile(projectId, pageId, 'auto', snap.layers?.auto);
+      const paint = await this._restoreLayerFile(projectId, pageId, 'paint', snap.layers?.paint);
+      const mask = await this._restoreLayerFile(projectId, pageId, 'mask', snap.layers?.mask);
+
+      page.boxes = Array.isArray(snap.boxes) ? snap.boxes : [];
+      page.boxes.forEach((b, i) => { b.order = i + 1; });
+      page.ocrRawText = snap.ocrRawText || '';
+      page.ocrCache = snap.ocrCache || null;
+      page.translationCache = snap.translationCache || null;
+      page.noText = false;
+      page.autoInpaintFile = auto || null;
+      page.paintFile = paint || null;
+      page.maskFile = mask || null;
+      await this._writeProjectUnlocked(project);
+      return { page, restoredFrom: snap.id, layers: { auto, paint, mask } };
     });
   }
 

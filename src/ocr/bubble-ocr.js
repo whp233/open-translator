@@ -166,8 +166,17 @@ export async function runBubbleOcr({
     const hash = hashCropParts(parts);
     const boxId = String(target.boxId ?? box.id);
     const currentText = String(box.originalText || '');
-    const cached = oldCacheBoxes[boxId];
-    if (!force && cached && cached.hash === hash && cached.text && currentText === cached.text) {
+    // 缓存查表：先按框 ID 找，再按「裁图哈希」找。
+    // 撤回整页后重新切框会产生新的框 ID，但裁图内容一致 —— 按哈希命中即可复用旧 OCR 文本，0 次云端调用。
+    let cached = oldCacheBoxes[boxId];
+    if (!cached) {
+      for (const entry of Object.values(oldCacheBoxes)) {
+        if (entry && entry.hash === hash && entry.text) { cached = entry; break; }
+      }
+    }
+    // 原文为空说明是从「撤回 / 重置」恢复出来的，不是人工改写过的原文，可直接复用缓存
+    const textUntouched = !currentText || currentText === cached?.text;
+    if (!force && cached && cached.hash === hash && cached.text && textUntouched) {
       results[idx] = { text: cached.text, via: 'cache' };
       stats.cached++;
       continue;
