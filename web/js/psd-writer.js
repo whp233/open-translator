@@ -137,6 +137,15 @@ export function packBits(row) {
  * 长度表的行数 = 通道数 × 行数（合成预览）或单通道行数（图层通道）。
  */
 function encodeRleBlock(rows) {
+  // PSD 要求通道数据长度为偶数：RLE 数据总长为奇数时，在最后一行补一个 PackBits 空操作字节
+  // （0x80 在 PSD 的 PackBits 里是 no-op），并把该行长度写进行长表。
+  // 补位必须落在「表 + 数据」内部：放在数据之外会让按表读取的解析器错位一个字节。
+  let dataTotal = 0;
+  for (const row of rows) dataTotal += row.length;
+  if (dataTotal % 2) {
+    const last = rows[rows.length - 1];
+    last.push(0x80);
+  }
   const counts = new Bytes();
   let total = 0;
   for (const row of rows) {
@@ -179,11 +188,12 @@ function writeDescriptorKey(bytes, key) {
 
 /**
  * 写一个 Photoshop 描述符块（version 16）。
- * items: [{ key, type: 'text' | 'double' | 'int' | 'bool', value }]
+ * items: [{ key, type: 'text' | 'double' | 'int' | 'bool' | 'obj' | 'enum', value }]
+ *   'obj '  —— 嵌套对象（value = { classId, items }）
+ *   'enum'  —— 枚举（value = { typeId, enumId }）
  */
 function writeDescriptor(items, classId = 'null') {
   const bytes = new Bytes();
-  bytes.u32(16);                 // descriptor version
   bytes.utf16('');               // name
   writeDescriptorKey(bytes, classId);
   bytes.u32(items.length);
@@ -201,11 +211,30 @@ function writeDescriptor(items, classId = 'null') {
     } else if (item.type === 'bool') {
       bytes.ascii('bool');
       bytes.u8(item.value ? 1 : 0);
+    } else if (item.type === 'obj') {
+      // 内嵌描述符：OSType 是 'Objc'（不是 'Obj '）；描述符本身自定界，不带长度前缀
+      bytes.ascii('Objc');
+      bytes.push(writeDescriptor(item.value?.items || [], item.value?.classId || 'null'));
+    } else if (item.type === 'enum') {
+      bytes.ascii('enum');
+      writeDescriptorKey(bytes, item.value?.typeId || 'Adobe');
+      writeDescriptorKey(bytes, item.value?.enumId || 'AdobeCE2');
     } else {
       bytes.ascii('TEXT');
       bytes.utf16('');
     }
   }
+  return bytes.concat();
+}
+
+/**
+ * 顶层描述符块：带 4 字节版本号（version 16）。
+ * 内嵌的 'Objc' 对象则不带版本号——两者结构不同，别混用。
+ */
+function writeDescriptorBlock(items, classId = 'null') {
+  const bytes = new Bytes();
+  bytes.u32(16);                 // descriptor version
+  bytes.push(writeDescriptor(items, classId));
   return bytes.concat();
 }
 
@@ -223,11 +252,50 @@ function buildTypeToolBlock(text, transform, left, top, right, bottom) {
   bytes.f64(transform[4]);
   bytes.f64(transform[5]);
   bytes.u16(50);                 // text version
-  bytes.push(writeDescriptor([
+  // 描述符里必须带 EngineDict / ResourceDict —— 这是 Photoshop 文字图层的标准键，
+  // 少了它们严格的阅读器（实测 Photopea）会在读描述符时抛错，整层画不出来。
+  bytes.push(writeDescriptorBlock([
     { key: 'Txt ', type: 'text', value: String(text || '') },
+    {
+      key: 'EngineDict',
+      type: 'obj',
+      value: {
+        classId: 'EngineDict',
+        items: [
+          {
+            key: 'Editor',
+            type: 'obj',
+            value: {
+              classId: 'Editor',
+              items: [
+                {
+                  key: 'Text',
+                  type: 'obj',
+                  value: {
+                    classId: 'Text',
+                    items: [{ key: 'Engine', type: 'enum', value: { typeId: 'Adobe', enumId: 'AdobeCE2' } }],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      key: 'ResourceDict',
+      type: 'obj',
+      value: {
+        classId: 'ResourceDict',
+        items: [
+          { key: 'FontSet', type: 'obj', value: { classId: 'FontSet', items: [] } },
+          { key: 'ResourceSet', type: 'obj', value: { classId: 'ResourceSet', items: [] } },
+        ],
+      },
+    },
   ]));
   bytes.u16(1);                  // warp version
-  bytes.push(writeDescriptor([]));
+  bytes.push(writeDescriptorBlock([]));
   bytes.i32(left);
   bytes.i32(top);
   bytes.i32(right);
@@ -274,15 +342,26 @@ function taggedBlock(key, data) {
 
 const CHANNEL_IDS = { R: 0, G: 1, B: 2, A: -1 };
 
-/** 组装一个图层的通道数据（RLE 压缩）。 */
+/**
+ * 组装一个图层的通道数据（RLE 压缩）。
+ *
+ * 每个图层固定写 4 个通道（R/G/B/A）：Photoshop 在 RGB 文档里始终带 alpha 通道，
+ * 不透明层写 255。省略 alpha 会让按固定通道布局解析的阅读器（实测 Photopea）
+ * 错位整个通道数据流，结果是图层全部不显示。
+ */
 function encodeLayerChannels(pixels, width, height) {
+  const alpha = pixels.A || new Uint8Array(width * height).fill(255);
   const channels = [
     { id: CHANNEL_IDS.R, data: pixels.R },
     { id: CHANNEL_IDS.G, data: pixels.G },
     { id: CHANNEL_IDS.B, data: pixels.B },
+    { id: CHANNEL_IDS.A, data: alpha },
   ];
-  if (pixels.A) channels.push({ id: CHANNEL_IDS.A, data: pixels.A });
-  return channels.map((ch) => ({ id: ch.id, payload: encodeChannelRle(ch.data, width, height) }));
+  return channels.map((ch) => {
+    const payload = encodeChannelRle(ch.data, width, height);
+    // 2 字节压缩标记 + RLE 块；RLE 块已保证偶数长度，故通道数据长度恒为偶数
+    return { id: ch.id, payload, length: payload.length + 2 };
+  });
 }
 
 /** 从 canvas 取 RGBA 像素并拆成 PSD 的通道平面。 */
@@ -335,13 +414,16 @@ export function buildPsd({ width, height, composite, compositeChannels = null, l
 
   // --- Image Resources ---
   const res = new Bytes();
+  // ResolutionInfo(1005) 必须是 16 字节，字段顺序固定：
+  // 水平分辨率(fixed 16.16) → 水平单位 → 宽度单位 → 垂直分辨率 → 垂直单位 → 高度单位。
+  // 顺序写错会让阅读器把垂直分辨率读成 0（GIMP 直接报「分辨率越界」，Photopea 画布直接空白）。
   const resInfo = new Bytes();
-  resInfo.u32(72 << 16);          // horizontal resolution (fixed 16.16)
-  resInfo.u16(1);                 // resolution unit: pixels per inch
-  resInfo.u16(1);                 // width unit: inches
-  resInfo.u32(72 << 16);          // vertical resolution
-  resInfo.u16(1);
-  resInfo.u16(1);
+  resInfo.u32(72 << 16);          // 水平分辨率（fixed 16.16）
+  resInfo.u16(1);                 // 水平单位：1 = 英寸
+  resInfo.u16(1);                 // 宽度单位：1 = 英寸
+  resInfo.u32(72 << 16);          // 垂直分辨率（fixed 16.16）
+  resInfo.u16(1);                 // 垂直单位：1 = 英寸
+  resInfo.u16(1);                 // 高度单位：1 = 英寸
   res.push(imageResource(1005, resInfo.concat()));
   const resources = res.concat();
 
@@ -365,7 +447,7 @@ export function buildPsd({ width, height, composite, compositeChannels = null, l
     records.u16(channels.length);
     for (const ch of channels) {
       records.i16(ch.id);
-      records.u32(ch.payload.length + 2); // 含 2 字节压缩标记
+      records.u32(ch.length);              // 含 2 字节压缩标记，且已补齐到偶数
     }
     records.ascii('8BIM');
     records.ascii('norm');
@@ -393,7 +475,7 @@ export function buildPsd({ width, height, composite, compositeChannels = null, l
     }
     if (extra.size % 2) extra.push(new Uint8Array(1)); // 附加段整体补到 2 字节
     const extraBytes = extra.concat();
-    records.u8(0);                             // 'x' 占位（长度块前的 1 字节）
+    records.u8(0);                             // 规范里的 Filler 字节（Flags 之后）
     records.u32(extraBytes.length);
     records.push(extraBytes);
 
@@ -437,7 +519,8 @@ export function buildPsd({ width, height, composite, compositeChannels = null, l
     }
   } else if (compositeChannels) {
     planes = compositeChannels.R ? [compositeChannels.R, compositeChannels.G, compositeChannels.B] : null;
-    alpha = compositeChannels.A || null;
+    // 合成预览的 alpha 平面缺省应为不透明，而不是拿 R 平面顶替
+    alpha = compositeChannels.A || (planes ? new Uint8Array(width * height).fill(255) : null);
   }
   if (planes) {
     // 合成预览：4 个平面的行依次排开，长度表覆盖「通道数 × 行数」

@@ -49,7 +49,7 @@ npm start                     # http://127.0.0.1:3210
 
 ```bash
 npm run verify:m0         # 终端对照表 + gallery-test/reports/m0-report.md
-npm test                  # 72 项单测（含 M0 口径、PNG 编解码、P0 数据保护、OCR 批量拼版与模拟云端链路、无对白页/截断重试、复核队列、排版断行引擎与竖排标点、字形风格、单框撤回、页面存档与模型缓存、PSD 写出器）
+npm test                  # 75 项单测（含 M0 口径、PNG 编解码、P0 数据保护、OCR 批量拼版与模拟云端链路、无对白页/截断重试、复核队列、排版断行引擎与竖排标点、字形风格、单框撤回、页面存档与模型缓存、PSD 写出器与其结构回归）
 ```
 
 当前基线（详见 [docs/M0_METRICS.md](docs/M0_METRICS.md) 与 [gallery-test/reports/m0-report.md](gallery-test/reports/m0-report.md)）：
@@ -67,11 +67,12 @@ npm test                  # 72 项单测（含 M0 口径、PNG 编解码、P0 �
 ## 测试与验证脚本
 
 ```bash
-npm test                                   # node --test（72 项）
+npm test                                   # node --test（75 项）
 npm run verify-ocr                         # OCR 响应解析冒烟
 npm run verify:m0                          # M0 对照表
 npm run verify:m0:refresh                  # 重新生成样张/夹具/after 实测（需 python3 + PIL + playwright）
 node scripts/psd-sample.mjs                 # 生成样例 PSD（gallery-test/psd/），用 Photoshop 验证分层与文字图层
+node scripts/psd-verify.mjs                  # 用 GIMP 真实打开导出的 PSD 并导出合成 PNG（第三方校验）
 node scripts/m0-browser-run.mjs            # 浏览器白泡直填 + 自动适字号实测
 node scripts/ui-smoke.mjs                  # 可选：无头浏览器界面冒烟（需全局 playwright）
 node scripts/seed-demo.mjs                 # 可选：用 3 张样张灌演示工程
