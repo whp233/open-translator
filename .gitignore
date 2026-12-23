@@ -12,3 +12,4 @@ worker/__pycache__/
 .DS_Store
 Thumbs.db
 worker/.venv/
+gallery-test/psd/
