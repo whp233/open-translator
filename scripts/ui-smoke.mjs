@@ -47,7 +47,8 @@ check('选中气泡后出现快捷操作', await page.locator('#selectQuickActio
 await page.locator('.tab-btn[data-tab="typeset"]').click();
 await page.waitForTimeout(200);
 check('排版表单显示', await page.locator('#typesetForm').isVisible());
-check('排版预设 4 个', await page.locator('#tsPresetGrid .preset-card').count() === 4);
+check('排版预设 5 个（含空心）', await page.locator('#tsPresetGrid .preset-card').count() === 5);
+check('字形风格 3 档（实心/空心/混排）', await page.locator('#tsStyleGrid .preset-card').count() === 3);
 await page.screenshot({ path: join(outDir, 'light-typeset.png') });
 
 // glossary

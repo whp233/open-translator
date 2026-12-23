@@ -1,4 +1,5 @@
 import { STAGE_KEYS, stageStatus as computeStageStatus, isSfxKeptBox } from './page-status.js';
+import { HistoryManager, buildBoxDiff, cloneBox } from './history.js';
 
 export { STAGE_KEYS };
 
@@ -102,53 +103,7 @@ export function stageStatus(page) {
   return computeStageStatus(page, state.project?.sfxMode || 'translate');
 }
 
-/**
- * 轻量化撤销/重做栈：
- * - 气泡框编辑存 JSON 快照（几 KB）
- * - 画布笔刷/图章/橡皮仅存脏矩形区域的 ImageData 补丁（4GB 内存友好）
- */
-class HistoryManager {
-  constructor(limit = 30) {
-    this.limit = limit;
-    this.undoStack = [];
-    this.redoStack = [];
-    this.onChange = null;
-  }
-
-  clear() {
-    this.undoStack = [];
-    this.redoStack = [];
-    this.onChange?.();
-  }
-
-  canUndo() { return this.undoStack.length > 0; }
-  canRedo() { return this.redoStack.length > 0; }
-
-  push(entry) {
-    this.undoStack.push(entry);
-    if (this.undoStack.length > this.limit) this.undoStack.shift();
-    this.redoStack = [];
-    this.onChange?.();
-  }
-
-  undo(applyEntry) {
-    const entry = this.undoStack.pop();
-    if (!entry) return false;
-    applyEntry(entry, 'undo');
-    this.redoStack.push(entry);
-    this.onChange?.();
-    return true;
-  }
-
-  redo(applyEntry) {
-    const entry = this.redoStack.pop();
-    if (!entry) return false;
-    applyEntry(entry, 'redo');
-    this.undoStack.push(entry);
-    this.onChange?.();
-    return true;
-  }
-}
-
+/** 撤销/重做与「单框撤回」的实现放在 ./history.js（无 DOM 依赖，方便单测）。 */
+export { HistoryManager, buildBoxDiff, cloneBox };
 export const history = new HistoryManager(30);
 export const cloneBoxes = (boxes) => JSON.parse(JSON.stringify(boxes || []));

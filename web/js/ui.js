@@ -1,5 +1,5 @@
 import { escapeHtml } from './api.js';
-import { state, currentPage, currentBox, STAGE_KEYS, stageStatus } from './state.js';
+import { state, currentPage, currentBox, STAGE_KEYS, stageStatus, history } from './state.js';
 import { pageReviewInfo } from './page-status.js';
 import { resolveBoxStyle } from './typeset.js';
 
@@ -201,6 +201,10 @@ export function renderBoxList(els) {
           ${overflowBadge}
           <select class="status-select" data-field="status" aria-label="校对状态">${statusOptions(st)}</select>
         </header>`;
+      const lastEntry = history.lastEntryForBox(b.id);
+      const undoBtn = lastEntry
+        ? `<button class="mini-act" data-action="undo-box" title="撤回本框最近一次改动：${escapeHtml(lastEntry.label || '操作')}">撤回</button>`
+        : '';
       const fields = `<label class="box-field">
           <span class="box-field-label">原文</span>
           <textarea class="src" rows="2" data-field="originalText" placeholder="日文原文（点「重识」或直接输入）">${escapeHtml(b.originalText || '')}</textarea>
@@ -212,6 +216,7 @@ export function renderBoxList(els) {
         <footer class="box-foot">
           <span class="box-note ${b.note ? '' : 'hidden'}">${escapeHtml(b.note || '')}</span>
           <div class="box-actions">
+            ${undoBtn}
             <button class="mini-act" data-action="reocr" title="仅重识此框原文">重识</button>
             <button class="mini-act" data-action="retrans" title="结合上下文重翻此框">重翻</button>
             <button class="mini-act danger" data-action="delete" title="删除此框">删</button>
@@ -260,6 +265,11 @@ export function syncTypesetInspector(els) {
   els.tsRotationVal.textContent = `${st.rotation}°`;
   els.tsLineHeight.value = String(st.lineHeight);
   els.tsLineHeightVal.textContent = Number(st.lineHeight).toFixed(2);
+  els.tsStyleGrid?.querySelectorAll('[data-textstyle]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.textstyle === (st.textStyle || 'solid'));
+  });
+  if (els.tsEmphasisText) els.tsEmphasisText.value = st.emphasisText || '';
+  if (els.tsTextDepth) els.tsTextDepth.value = String(st.textDepth ?? 0);
 }
 
 export function renderGlossary(els) {

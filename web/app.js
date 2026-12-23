@@ -1,11 +1,12 @@
 import {
   state, currentPage, currentBox, stageStatus, STAGE_KEYS,
-  saveSettingsToStorage, loadTheme, applyTheme, history, cloneBoxes, isSfxKept,
+  saveSettingsToStorage, loadTheme, applyTheme, history, cloneBoxes, cloneBox, isSfxKept,
 } from './js/state.js';
 import { api, escapeHtml, loadImage, readFileAsDataUrl } from './js/api.js';
 import { pageReviewInfo, reviewBoxIds } from './js/page-status.js';
 import { hydrateIcons } from './js/icons.js';
-import { PRESETS, autoFitBoxFont } from './js/typeset.js';
+import { PRESETS, autoFitBoxFont, drawTypesetText } from './js/typeset.js';
+import { buildPsd, downloadBinary } from './js/psd-writer.js';
 import { buildBubbleCollage } from './js/collage.js';
 import { buildZipBlob, canvasToPngBytes } from './js/zip.js';
 import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine.js';
@@ -37,6 +38,8 @@ const els = {
   fullPageOcrBtn: document.getElementById('fullPageOcrBtn'),
 
   exportPngBtn: document.getElementById('exportPngBtn'),
+  exportPsdBtn: document.getElementById('exportPsdBtn'),
+  exportAllPsdBtn: document.getElementById('exportAllPsdBtn'),
   exportAllZipBtn: document.getElementById('exportAllZipBtn'),
   workerBadge: document.getElementById('workerBadge'),
   saveProjectBtn: document.getElementById('saveProjectBtn'),
@@ -88,6 +91,7 @@ const els = {
   autoFitFontsBtn: document.getElementById('autoFitFontsBtn'),
   reOcrEmptyBtn: document.getElementById('reOcrEmptyBtn'),
   resetPageBtn: document.getElementById('resetPageBtn'),
+  restorePageBtn: document.getElementById('restorePageBtn'),
   statusFilterGroup: document.getElementById('statusFilterGroup'),
   boxList: document.getElementById('boxList'),
 
@@ -96,6 +100,9 @@ const els = {
   tsBoxTitle: document.getElementById('tsBoxTitle'),
   tsApplyAllBtn: document.getElementById('tsApplyAllBtn'),
   tsPresetGrid: document.getElementById('tsPresetGrid'),
+  tsStyleGrid: document.getElementById('tsStyleGrid'),
+  tsEmphasisText: document.getElementById('tsEmphasisText'),
+  tsTextDepth: document.getElementById('tsTextDepth'),
   tsWritingMode: document.getElementById('tsWritingMode'),
   tsSfxMode: document.getElementById('tsSfxMode'),
   tsFontFamily: document.getElementById('tsFontFamily'),
@@ -530,7 +537,8 @@ async function selectPage(pageId, { skipFlush = false } = {}) {
   if (!skipFlush && (state.dirtyProject || state.dirtyPaint || state.dirtyAuto)) {
     await saveProjectNow({ silent: true }).catch(() => {});
   }
-  history.clear();
+  // 历史按页分组：切页不丢上一页的撤回记录（撤回后可直接复用 OCR / 译文）
+  history.setPage(pageId);
   state.pageId = pageId;
   state.selectedBoxId = null;
   state.cloneSource = null;
@@ -657,7 +665,15 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
       page.ocrRawText = res.page?.ocrRawText || '';
       page.ocrCache = res.page?.ocrCache || null;
       if (page.id === state.pageId) {
-        history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'OCR 识字' });
+        history.push({
+          type: 'boxes',
+          before: beforeBoxes,
+          after: cloneBoxes(page.boxes),
+          label: targetBoxIds ? '单框重识' : 'OCR 识字',
+          scope: targetBoxIds && targetBoxIds.length === 1
+            ? { type: 'box', boxId: String(targetBoxIds[0]) }
+            : undefined,
+        });
         els.rawOcrOutput.textContent = page.ocrRawText || '（空返回）';
         renderBoxList(els);
         syncTypesetInspector(els);
@@ -890,6 +906,9 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
       body: JSON.stringify({
         boxes: translatable,
         targetIds: targetIds || undefined,
+        // 传页标识：服务端按「原文 + 上下文指纹」复用本页既有译文，撤回后重跑不再重复调用模型
+        projectId: state.project?.id,
+        pageId: page.id,
         prevContext: collectPrevPagesContext(page),
         glossary: state.project.glossary || [],
         workContext: els.workContextInput.value.trim(),
@@ -910,14 +929,23 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
       }
     }
     if (page.id === state.pageId) {
-      history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: 'AI 初翻' });
+      history.push({
+        type: 'boxes',
+        before: beforeBoxes,
+        after: cloneBoxes(page.boxes),
+        label: targetIds ? '单框重翻' : 'AI 初翻',
+        scope: targetIds && targetIds.length === 1
+          ? { type: 'box', boxId: String(targetIds[0]) }
+          : undefined,
+      });
       renderBoxList(els);
       syncTypesetInspector(els);
       canvas.requestComposite();
     }
     await saveProjectNow({ silent: true });
     renderPageList(els);
-    setStatus(`初翻完成，已更新 ${(res.translations || []).length} 条台词并自动适配字号`);
+    const cachedCount = Number(res.stats?.cached || 0);
+    setStatus(`初翻完成，已更新 ${(res.translations || []).length} 条台词并自动适配字号${cachedCount ? `（其中 ${cachedCount} 条复用缓存，0 次模型调用）` : ''}`);
     return true;
   } catch (err) {
     showToast(`初翻失败: ${err.message}`, 'error');
@@ -1011,13 +1039,122 @@ async function exportAllPagesZip() {
   }
 }
 
+/**
+ * 组装当前页的 PSD 图层：原图 / AI 修补 / 人工修补 / 每个气泡一个文字图层。
+ * 文字图层带 Type Tool 描述块，Photoshop 里可直接改字。
+ */
+function buildPagePsdLayers(page) {
+  const W = state.rawImg?.naturalWidth || page.width || 0;
+  const H = state.rawImg?.naturalHeight || page.height || 0;
+  if (!W || !H) return null;
+  const layers = [];
+
+  const raw = document.createElement('canvas');
+  raw.width = W; raw.height = H;
+  if (state.rawImg) raw.getContext('2d').drawImage(state.rawImg, 0, 0);
+  layers.push({ name: '原图', canvas: raw, x: 0, y: 0 });
+
+  const pushLayerCanvas = (name, srcCanvas) => {
+    if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) return;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    cv.getContext('2d').drawImage(srcCanvas, 0, 0);
+    layers.push({ name, canvas: cv, x: 0, y: 0 });
+  };
+  pushLayerCanvas('AI 修补', state.autoCanvas);
+  pushLayerCanvas('人工修补', state.paintCanvas);
+
+  for (const box of page.boxes || []) {
+    if (!box.translatedText || !box.translatedText.trim()) continue;
+    if (isSfxKept(box)) continue;
+    const bx = Math.round(box.x * W);
+    const by = Math.round(box.y * H);
+    const bw = Math.max(1, Math.round(box.w * W));
+    const bh = Math.max(1, Math.round(box.h * H));
+    const pad = 6;
+    const cv = document.createElement('canvas');
+    cv.width = bw + pad * 2;
+    cv.height = bh + pad * 2;
+    const ctx = cv.getContext('2d');
+    ctx.translate(pad - bx, pad - by);
+    drawTypesetText(ctx, box, W, H, 1);
+    const label = `#${box.order} ${(box.translatedText || '').trim()}`.slice(0, 120);
+    layers.push({ name: label, canvas: cv, x: bx - pad, y: by - pad, text: box.translatedText });
+  }
+  return { width: W, height: H, layers };
+}
+
+/** 导出当前页 PSD（分层 + 可编辑文字图层）。 */
+function exportCurrentPagePsd() {
+  const page = currentPage();
+  if (!page) return showToast('请先选中一页', 'error');
+  if (!state.rawImg) return showToast('本页图片尚未加载', 'error');
+  try {
+    const built = buildPagePsdLayers(page);
+    if (!built) return showToast('本页尺寸信息缺失，无法导出 PSD', 'error');
+    const composite = canvas.renderCompositeNow(document.createElement('canvas'), true);
+    const bytes = buildPsd({ width: built.width, height: built.height, composite, layers: built.layers });
+    const base = String(page.originalFilename || 'page').replace(/\\.[^.]+$/, '');
+    downloadBinary(`${base}.psd`, bytes);
+    const textLayers = built.layers.filter((l) => l.text).length;
+    showToast(`已导出 PSD：${built.layers.length} 个图层（其中 ${textLayers} 个可编辑文字图层）`, 'success', 4200);
+    setStatus(`PSD 导出完成：${built.width}×${built.height}，${built.layers.length} 个图层`);
+  } catch (err) {
+    showToast(`PSD 导出失败: ${err.message}`, 'error');
+    setStatus(`PSD 导出失败: ${err.message}`);
+  }
+}
+
+/** 批量导出全部页 PSD（每页一个文件，打包成 ZIP）。 */
+async function exportAllPagesPsdZip() {
+  const pages = state.project?.pages || [];
+  if (!pages.length) return showToast('工程里还没有页面', 'error');
+  await saveProjectNow({ silent: true });
+  setStatus(`正在导出 ${pages.length} 页 PSD...`);
+  const entries = [];
+  const savedPageId = state.pageId;
+  try {
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i];
+      if (p.id !== state.pageId) await selectPage(p.id, { skipFlush: true });
+      const built = buildPagePsdLayers(p);
+      if (!built) continue;
+      const composite = canvas.renderCompositeNow(document.createElement('canvas'), true);
+      const bytes = buildPsd({ width: built.width, height: built.height, composite, layers: built.layers });
+      const base = p.originalFilename.replace(/\\.[^.]+$/, '');
+      entries.push({ name: `${String(i + 1).padStart(2, '0')}_${base}.psd`, bytes: new Uint8Array(bytes) });
+    }
+    const zipBlob = buildZipBlob(entries);
+    const url = URL.createObjectURL(zipBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(state.project.name || 'manga').replace(/[\\/:*?"<>|]/g, '_')}_psd.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`已导出 ${entries.length} 页 PSD`, 'success');
+  } catch (err) {
+    showToast(`PSD 导出失败: ${err.message}`, 'error');
+  } finally {
+    if (savedPageId && savedPageId !== state.pageId) {
+      await selectPage(savedPageId, { skipFlush: true });
+    }
+  }
+}
+
 function deleteSelectedBox() {
   const page = currentPage();
   if (!page || !state.selectedBoxId) return;
   const beforeBoxes = cloneBoxes(page.boxes);
+  const removed = page.boxes.find((b) => b.id === state.selectedBoxId);
   page.boxes = page.boxes.filter((b) => b.id !== state.selectedBoxId);
   page.boxes.forEach((b, i) => { b.order = i + 1; });
-  history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: '删除气泡' });
+  history.push({
+    type: 'boxes',
+    before: beforeBoxes,
+    after: cloneBoxes(page.boxes),
+    label: '删除气泡',
+    scope: { type: 'box', boxId: removed?.id || state.selectedBoxId },
+  });
   state.selectedBoxId = null;
   canvas.requestComposite();
   renderBoxList(els);
@@ -1049,6 +1186,32 @@ function selectBoxById(boxId, { center = false, scroll = true } = {}) {
   if (center) canvas.centerOnBox(box);
   if (scroll) els.boxList.querySelector(`[data-box-id="${box.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   return box;
+}
+
+/** 单框撤回：只回滚该气泡最近一次改动，不影响同页其它气泡（不用整页 Ctrl+Z）。 */
+function undoBoxById(boxId) {
+  const page = currentPage();
+  if (!page) return false;
+  const entry = history.lastEntryForBox(boxId);
+  if (!entry) {
+    showToast('这个框没有可撤回的操作', 'info', 2200);
+    return false;
+  }
+  const applied = history.undoBox(boxId, (e, dir, opts) => canvas.applyHistoryEntry(e, dir, opts));
+  if (!applied) {
+    showToast('没有可撤回的操作', 'info', 2200);
+    return false;
+  }
+  state.selectedBoxId = boxId;
+  renderBoxList(els);
+  renderPipeline();
+  renderPageList(els);
+  syncTypesetInspector(els);
+  canvas.requestComposite();
+  markDirty();
+  const box = page.boxes.find((b) => b.id === boxId);
+  showToast(`已撤回${box ? ` #${box.order}` : ''} 的「${entry.label || '操作'}」`, 'success', 2600);
+  return true;
 }
 
 /** 批量改气泡校对状态（写入撤销快照）；返回实际改动数量。 */
@@ -1403,6 +1566,14 @@ function bindEvents() {
     document.getElementById('exportPop').open = false;
     exportAllPagesZip();
   });
+  els.exportPsdBtn?.addEventListener('click', () => {
+    document.getElementById('exportPop').open = false;
+    exportCurrentPagePsd();
+  });
+  els.exportAllPsdBtn?.addEventListener('click', () => {
+    document.getElementById('exportPop').open = false;
+    exportAllPagesPsdZip();
+  });
 
   // Tool Rail & Contextual Optbar
   els.toolGrid.addEventListener('click', (e) => {
@@ -1571,9 +1742,43 @@ function bindEvents() {
       state.dirtyProject = false;
       await loadProject(state.project.id);
       await selectPage(page.id, { skipFlush: true });
-      showToast(`P${idx} 已重置${archived.length ? `，已归档 ${archived.length} 个图层` : ''}`, 'success');
+      showToast(`P${idx} 已重置${archived.length ? `，已归档 ${archived.length} 个图层` : ''}；本页已存档，可用「恢复本页」一键还原`, 'success', 5200);
     } catch (err) {
       showToast(`重置失败: ${err.message}`, 'error');
+    }
+  });
+
+  // 恢复本页：把撤回前的气泡 / 原文 / 译文 / 修补层原样放回（0 次模型调用）
+  els.restorePageBtn?.addEventListener('click', async () => {
+    const page = currentPage();
+    if (!page) return;
+    const archive = Array.isArray(page.archive) ? page.archive : [];
+    if (!archive.length) {
+      showToast('本页没有可恢复的存档（重置本页后才会生成）', 'info', 3000);
+      return;
+    }
+    const snap = archive[0];
+    const idx = state.project.pages.findIndex((p) => p.id === page.id) + 1;
+    const ok = await showModalConfirm({
+      title: `恢复 P${idx}`,
+      message: `恢复本页撤回前的气泡、原文、译文与修补层？（存档时间 ${String(snap.at || '').replace('T', ' ').slice(0, 16)}）\n全程使用本地存档，不会调用模型。`,
+      confirmText: '恢复',
+    });
+    if (!ok) return;
+    try {
+      const res = await api(`/api/projects/${state.project.id}/pages/${page.id}/restore`, {
+        method: 'POST',
+        body: JSON.stringify({ archiveId: snap.id }),
+      });
+      state.dirtyPaint = false;
+      state.dirtyAuto = false;
+      state.dirtyProject = false;
+      await loadProject(state.project.id);
+      await selectPage(page.id, { skipFlush: true });
+      const n = res.page?.boxes?.length || 0;
+      showToast(`已恢复 P${idx}：${n} 个气泡（复用已识别的原文与译文，0 次模型调用）`, 'success', 4600);
+    } catch (err) {
+      showToast(`恢复失败: ${err.message}`, 'error');
     }
   });
 
@@ -1586,6 +1791,10 @@ function bindEvents() {
     if (action === 'delete') {
       state.selectedBoxId = boxId;
       deleteSelectedBox();
+      return;
+    }
+    if (action === 'undo-box') {
+      undoBoxById(boxId);
       return;
     }
     if (action === 'reocr') {
@@ -1642,6 +1851,36 @@ function bindEvents() {
     markDirty();
   });
 
+  // 单框编辑：focusin 时留一份「编辑前快照」，change（失焦提交）时写成可单框撤回的记录
+  let boxEditSnapshot = null;
+  els.boxList.addEventListener('focusin', (e) => {
+    const card = e.target.closest('[data-box-id]');
+    if (!card) return;
+    const box = currentPage()?.boxes.find((b) => b.id === card.dataset.boxId);
+    if (!box) return;
+    boxEditSnapshot = { boxId: box.id, field: e.target.dataset.field, before: cloneBox(box) };
+  });
+  els.boxList.addEventListener('change', (e) => {
+    const card = e.target.closest('[data-box-id]');
+    const field = e.target.dataset.field;
+    if (!card || !field) return;
+    const page = currentPage();
+    const box = page?.boxes.find((b) => b.id === card.dataset.boxId);
+    if (!box || !boxEditSnapshot || boxEditSnapshot.boxId !== box.id) return;
+    const before = boxEditSnapshot.before;
+    boxEditSnapshot = null;
+    if (!before || JSON.stringify(before) === JSON.stringify(box)) return;
+    history.push({
+      type: 'boxes',
+      before: [before],
+      after: [cloneBox(box)],
+      label: field === 'status' ? '修改校对状态' : field === 'translatedText' ? '编辑译文' : '编辑原文',
+      scope: { type: 'box', boxId: box.id },
+    });
+    renderBoxList(els);
+    renderPipeline();
+  });
+
   // Ctrl+Enter in translation textarea -> Proofread & Jump to Next Bubble
   els.boxList.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && (e.target.classList.contains('dst') || e.target.classList.contains('src'))) {
@@ -1691,6 +1930,7 @@ function bindEvents() {
     box.strokeColor = p.strokeColor;
     box.strokeWidth = p.strokeWidth;
     box.lineHeight = p.lineHeight;
+    box.textStyle = p.textStyle || 'solid';
     syncTypesetInspector(els);
     renderBoxList(els);
     canvas.requestComposite();
@@ -1721,6 +1961,29 @@ function bindEvents() {
   bindTsField(els.tsStrokeColor, 'strokeColor');
   bindTsField(els.tsRotation, 'rotation', true, (b) => { els.tsRotationVal.textContent = `${b.rotation}°`; });
   bindTsField(els.tsLineHeight, 'lineHeight', true, (b) => { els.tsLineHeightVal.textContent = Number(b.lineHeight).toFixed(2); });
+  bindTsField(els.tsEmphasisText, 'emphasisText', false, () => renderBoxList(els));
+  bindTsField(els.tsTextDepth, 'textDepth', true, () => renderBoxList(els));
+
+  // 字形风格：实心 / 空心 / 空心+实心混排
+  els.tsStyleGrid?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-textstyle]');
+    const box = currentBox();
+    const page = currentPage();
+    if (!btn || !box || !page) return;
+    const beforeBoxes = cloneBoxes(page.boxes);
+    box.textStyle = btn.datasettextstyle;
+    history.push({
+      type: 'boxes',
+      before: beforeBoxes,
+      after: cloneBoxes(page.boxes),
+      label: '切换字形风格',
+      scope: { type: 'box', boxId: box.id },
+    });
+    syncTypesetInspector(els);
+    renderBoxList(els);
+    canvas.requestComposite();
+    markDirty();
+  });
 
   els.tsApplyAllBtn.addEventListener('click', () => {
     const page = currentPage();
@@ -1997,6 +2260,16 @@ function bindEvents() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         history.redo((entry, dir) => canvas.applyHistoryEntry(entry, dir));
+        return;
+      }
+      if (e.altKey && e.key.toLowerCase() === 'z') {
+        // Alt+Z：只撤回当前选中气泡的一次改动，不动同页其它气泡
+        e.preventDefault();
+        if (!state.selectedBoxId) {
+          showToast('请先选中一个气泡', 'info', 2000);
+          return;
+        }
+        undoBoxById(state.selectedBoxId);
         return;
       }
       if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {

@@ -1,4 +1,4 @@
-import { state, currentPage, currentBox, isSfxKept, STATUS_COLOR, history, cloneBoxes } from './state.js';
+import { state, currentPage, currentBox, isSfxKept, STATUS_COLOR, history, cloneBoxes, cloneBox } from './state.js';
 import { drawTypesetText } from './typeset.js';
 import { loadImage } from './api.js';
 
@@ -874,11 +874,20 @@ export function initCanvasEngine(dom, callbacks) {
     }
   }
 
-  function applyHistoryEntry(entry, dir) {
+  function applyHistoryEntry(entry, dir, opts = {}) {
     const page = currentPage();
     if (!page) return;
     if (entry.type === 'boxes') {
-      page.boxes = cloneBoxes(dir === 'undo' ? entry.before : entry.after);
+      // 框级记录（含「撤回此框」补生成的记录）只影响它自己的那个气泡
+      const scopedBoxId = opts.boxId
+        || (entry.scope?.type === 'box' ? entry.scope.boxId : null);
+      if (scopedBoxId) {
+        const diff = entry.boxDiff?.[String(scopedBoxId)];
+        if (!diff) return;
+        applySingleBox(page, String(scopedBoxId), dir === 'undo' ? diff.before : diff.after);
+      } else {
+        page.boxes = cloneBoxes(dir === 'undo' ? entry.before : entry.after);
+      }
       if (state.selectedBoxId && !page.boxes.some((b) => b.id === state.selectedBoxId)) {
         state.selectedBoxId = null;
       }
@@ -894,6 +903,20 @@ export function initCanvasEngine(dom, callbacks) {
       requestComposite();
       callbacks.onMutate?.();
     }
+  }
+
+  /** 单框撤回：把某一个气泡换回它自己的旧状态（不存在则删除，存在则按序号插回）。 */
+  function applySingleBox(page, boxId, target) {
+    const idx = page.boxes.findIndex((b) => String(b.id) === boxId);
+    if (!target) {
+      if (idx >= 0) page.boxes.splice(idx, 1);
+    } else if (idx >= 0) {
+      page.boxes[idx] = cloneBox(target);
+    } else {
+      page.boxes.push(cloneBox(target));
+      page.boxes.sort((a, b) => (a.order || 0) - (b.order || 0));
+    }
+    page.boxes.forEach((b, i) => { b.order = i + 1; });
   }
 
   return {

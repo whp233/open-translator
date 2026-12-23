@@ -62,6 +62,8 @@
         <summary class="btn" data-icon="download" title="导出成品">导出</summary>
         <div class="pop-panel">
           <button id="exportPngBtn" class="ghost" data-icon="image">导出当前页 PNG</button>
+          <button id="exportPsdBtn" class="ghost" data-icon="layers">导出当前页 PSD（分层可编辑）</button>
+          <button id="exportAllPsdBtn" class="ghost" data-icon="layers">批量导出全部页 PSD (ZIP)</button>
           <button id="exportAllZipBtn" class="ghost" data-icon="archive">批量导出全部页 (ZIP)</button>
         </div>
       </details>
@@ -265,6 +267,7 @@
                 <div class="pop-panel">
                   <button id="reOcrEmptyBtn" class="ghost" data-icon="scan">补全空白原文气泡</button>
                   <button id="resetPageBtn" class="ghost danger" data-icon="reset">重置本页（归档到 .trash）…</button>
+                  <button id="restorePageBtn" class="ghost" data-icon="undo">恢复本页（复用已识别/已译）</button>
                 </div>
               </details>
             </div>
@@ -296,10 +299,30 @@
             <div class="preset-grid" id="tsPresetGrid">
               <button class="preset-card" data-preset="dialogue"><b>对话</b><small>粗黑清晰</small></button>
               <button class="preset-card" data-preset="thought"><b>独白</b><small>宋体柔和</small></button>
+              <button class="preset-card" data-preset="hollow"><b>空心</b><small>白底黑边反白</small></button>
               <button class="preset-card" data-preset="shout"><b>爆发</b><small>极粗重描边</small></button>
               <button class="preset-card" data-preset="sfx"><b>拟声</b><small>强描边大字</small></button>
             </div>
           </div>
+
+          <div class="prop-field full">
+            <span class="prop-label">字形风格</span>
+            <div class="preset-grid" id="tsStyleGrid">
+              <button class="preset-card" data-textstyle="solid"><b>实心</b><small>常规气泡字</small></button>
+              <button class="preset-card" data-textstyle="hollow"><b>空心</b><small>白底黑边反白</small></button>
+              <button class="preset-card" data-textstyle="mixed"><b>混排</b><small>重点片段空白</small></button>
+            </div>
+          </div>
+          <label class="prop-field full">混排强调片段 <small>留空 = 强调首字</small>
+            <input id="tsEmphasisText" type="text" placeholder="例：别走" />
+          </label>
+          <label class="prop-field full">层次
+            <select id="tsTextDepth">
+              <option value="0">无</option>
+              <option value="1">轻投影</option>
+              <option value="2">投影 + 光晕</option>
+            </select>
+          </label>
 
           <div class="prop-grid">
             <label class="prop-field">排向
