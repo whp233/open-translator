@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-18T10:36:55.097Z",
+  "generatedAt": "2026-12-23T16:36:29.235Z",
   "baseline": {
     "run": "baseline-v0",
-    "dir": "/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/open-translator/gallery-test/runs/baseline-v0",
+    "dir": "/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/optr/gallery-test/runs/baseline-v0",
     "manifest": {
       "name": "baseline-v0",
       "kind": "calibration-fixture",
@@ -190,7 +190,7 @@
   },
   "after": {
     "run": "after-v1",
-    "dir": "/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/open-translator/gallery-test/runs/after-v1",
+    "dir": "/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/optr/gallery-test/runs/after-v1",
     "manifest": {
       "name": "after-v1",
       "kind": "browser-real-run",
