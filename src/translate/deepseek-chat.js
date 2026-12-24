@@ -1,3 +1,5 @@
+import { stripKanaFromTranslation } from '../ocr/postprocess.js';
+
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const DEFAULT_MODEL = 'deepseek-chat';
 
@@ -79,6 +81,7 @@ export async function translateMangaBoxes({
   workContext = '',
   projectName = '',
   stylePrompt = '',
+  fixHint = '',
   sourceLang = '日语',
   targetLang = '简体中文',
   apiKey,
@@ -112,9 +115,11 @@ export async function translateMangaBoxes({
     '要求：',
     '1. 结合前页剧情与整页上下气泡语境补全省略主语，保持人称、称呼和语气连贯，避免生硬机翻腔。',
     '2. 严格遵守用户提供的角色术语表与称呼设定（术语表优先级高于通用译名）。',
-    '3. 译文尽量精炼，适配漫画气泡排版：用自然的中文标点断句，长句拆成 1–2 个短句，避免整段无标点的长句，不要输出换行符；拟声词/拟态词可译为自然中文拟声词。',
-    '4. translations 数组必须与输入 bubbles 数组逐项一一对应、顺序完全一致，数量相等，不得合并、拆分、跳过或调换任何条目。',
-    '5. 必须严格输出合法 JSON 对象，结构为：{"translations":[{"id":"气泡ID","text":"译文","note":"可选校对备注，无则留空"}]}。',
+    '3. 译文尽量精炼，适配漫画气泡排版：用自然的中文标点断句，长句拆成 1–2 个短句，避免整段无标点的长句，不要输出换行符；全文控制在原气泡可容纳的字数内（原文短译文也短，原文长句可拆 2 句）。',
+    '4. 标点与原文严格一一对应（汉化组校对硬要求）：不得随意增删改标点；原文该处有句读就保留对应中文标点，原文句末没有标点则译文也不加；省略号统一用 …（3 或 6 个点，如原文 ……）；引号「」『』、括号（）【】、顿号、问号/感叹号的数量与形状与原文一致；日文中顿号「、」对应中文「、」，不要改成逗号。',
+    '5. 不要输出用于特殊效果的全角编码字母（如 Ｑ/Ｗ/Ｅ/Ｒ/Ａ/Ｓ/Ｄ/Ｆ/Ｚ/Ｘ/１/２ 等）；斜感叹号、心形等特殊符号由排版侧处理，译文用标准标点表达即可。',
+    '6. translations 数组必须与输入 bubbles 数组逐项一一对应、顺序完全一致，数量相等，不得合并、拆分、跳过或调换任何条目。',
+    '7. 必须严格输出合法 JSON 对象，结构为：{"translations":[{"id":"气泡ID","text":"译文","note":"可选校对备注，无则留空"}]}。',
     stylePrompt ? `补充风格要求：${stylePrompt}` : '',
   ]
     .filter(Boolean)
@@ -149,7 +154,7 @@ export async function translateMangaBoxes({
         { role: 'system', content: systemPrompt },
         {
           role: 'user',
-          content: `请翻译以下按阅读顺序排列的漫画气泡台词：\n${JSON.stringify(inputPayload, null, 2)}`,
+          content: `请翻译以下按阅读顺序排列的漫画气泡台词：\n${JSON.stringify(inputPayload, null, 2)}${fixHint ? `\n\n${fixHint}` : ''}`,
         },
       ],
     });
@@ -226,8 +231,17 @@ export async function translateMangaBoxes({
       });
     }
 
+    // 汉化组交接格式：译文不保留模型自带的换行（教程要求「译文断句由排版/嵌字按气泡重断」，
+    // 译文里的 \n 在排版引擎里代表强制换列，会让「按列换行」的日文原文把中文译文切碎）。
+    const normalized = mapped.map((item) => ({
+      ...item,
+      text: (/中文|Chinese|zh/i.test(targetLang) ? stripKanaFromTranslation : (s) => s)(
+        String(item.text || '').replace(/\s*\n+\s*/g, '').replace(/[ \t]{2,}/g, ' ').trim(),
+      ),
+    }));
+
     return {
-      translations: mapped,
+      translations: normalized,
       usage: data.usage || null,
     };
   } finally {

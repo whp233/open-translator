@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { cleanDialogueOcrText } from './postprocess.js';
 
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 // DeepSeek OCR 官方总时长上限 180 秒（含上传、识别与返回）。
@@ -226,6 +227,8 @@ export function cleanOcrText(input, purpose = 'text_recognition') {
       clean = lns.filter((ln) => !/^\d{1,3}$/.test(ln.trim())).join('\n').trim();
     }
   }
+  // 对话后处理（去振假名读音行 / 相邻复读行），见 src/ocr/postprocess.js
+  clean = cleanDialogueOcrText(clean);
   return clean;
 }
 

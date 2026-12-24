@@ -8,6 +8,7 @@ import { guessMimeType, runDeepSeekOcr } from './ocr/deepseek-ocr.js';
 import { runBubbleOcr } from './ocr/bubble-ocr.js';
 import { parseCollageOcrText } from './ocr/collage.js';
 import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from './translate/deepseek-chat.js';
+import { findPunctuationMismatches, buildPunctuationFixHint, pickBetterPunctuation } from './translate/punct-loop.js';
 import { hostname, networkInterfaces } from 'node:os';
 import { checkWorkerHealth, cropWithWorker, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
 import { ProjectStore } from './storage/project-store.js';
@@ -578,6 +579,7 @@ export function createAppServer({
         }
 
         let modelResult = { translations: [], usage: null };
+        const punctStats = { checked: 0, mismatched: 0, retried: 0, fixed: 0 };
         if (missing.length) {
           modelResult = await translateMangaBoxes({
             boxes: missing,
@@ -591,6 +593,45 @@ export function createAppServer({
             baseUrl,
             model,
           });
+          // 标点闭环（ADR-21）：按 punct-lint 逐框核对，标点不一致的框只用「只修标点」
+          // 反馈重译 1 次；仅当新译文标点错误数严格减少才采纳，避免白花调用或越修越差。
+          const firstPass = modelResult.translations || [];
+          const mismatches = findPunctuationMismatches(missing, firstPass);
+          punctStats.checked = firstPass.length;
+          punctStats.mismatched = mismatches.length;
+          const retryEnabled = body.fixPunctuation !== false && process.env.OT_PUNCT_RETRY !== '0';
+          if (mismatches.length && retryEnabled) {
+            punctStats.retried = mismatches.length;
+            try {
+              const mismatchIds = new Set(mismatches.map((m) => String(m.id)));
+              const fixBoxes = missing.filter((b) => mismatchIds.has(String(b.id)));
+              const retryResult = await translateMangaBoxes({
+                boxes: fixBoxes,
+                targetIds: null,
+                prevContext: body.prevContext || [],
+                glossary: body.glossary || [],
+                workContext: body.workContext || '',
+                projectName: body.projectName || '',
+                stylePrompt: body.stylePrompt || '',
+                fixHint: buildPunctuationFixHint(mismatches),
+                apiKey,
+                baseUrl,
+                model,
+              });
+              const retryById = new Map((retryResult.translations || []).map((t) => [String(t.id), t]));
+              modelResult.translations = firstPass.map((t) => {
+                const next = retryById.get(String(t.id));
+                if (!next) return t;
+                const box = missing.find((b) => String(b.id) === String(t.id));
+                const picked = pickBetterPunctuation(box?.originalText || '', t.text, next.text);
+                if (picked.improved) punctStats.fixed++;
+                return { ...t, text: picked.text, note: t.note || '' };
+              });
+            } catch (err) {
+              // 第二轮失败不影响第一轮已得到的译文
+              punctStats.retryError = String(err?.message || err).slice(0, 200);
+            }
+          }
         }
 
         const byId = new Map((modelResult.translations || []).map((t) => [String(t.id), t]));
@@ -626,6 +667,11 @@ export function createAppServer({
             requested: requested.length,
             cached: cached.length,
             modelCalls: missing.length,
+            punctuationChecked: punctStats.checked,
+            punctuationMismatched: punctStats.mismatched,
+            punctuationRetried: punctStats.retried,
+            punctuationFixed: punctStats.fixed,
+            ...(punctStats.retryError ? { punctuationRetryError: punctStats.retryError } : {}),
           },
         });
       }
