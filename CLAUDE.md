@@ -16,7 +16,7 @@
 | 云端 | DeepSeek OCR + Chat | 逐泡裁切 + 批量拼版 OCR、整页翻译 + 术语表 | 禁止让 VLM 输出框坐标 |
 
 工程数据：`projects/<id>/project.json` + `raw/`、`auto/`、`paint/`、`mask/`；原图只读，两层修补可回溯，导出时叠加。
-前端状态集中在 `web/js/state.js`（阶段状态纯函数在 `web/js/page-status.js`）；画布渲染在 `web/js/canvas-engine.js`；排版断行在 `web/js/typeset.js`（`layoutMangaText` 为浏览器绘制 / `autoFitBoxFont` / Node 度量共用引擎，规则见 `docs/TYPESETTING.md`）；白泡分类/直填在 `web/js/white-bubble.js`；撤销栈在 `web/js/history.js`（无 DOM 依赖，按 pageId 分组 + 单框 diff）；PSD 写出在 `web/js/psd-writer.js`（零依赖手写 writer，浏览器端组装）；模型结果复用规则在 `src/storage/model-cache.js`（原文哈希 + 上下文指纹），页面存档/恢复在 `src/storage/project-store.js`。
+前端状态集中在 `web/js/state.js`（阶段状态纯函数在 `web/js/page-status.js`）；画布渲染在 `web/js/canvas-engine.js`；排版断行在 `web/js/typeset.js`（`layoutMangaText` 为浏览器绘制 / `autoFitBoxFont` / Node 度量共用引擎，规则见 `docs/TYPESETTING.md`）；白泡分类/直填在 `web/js/white-bubble.js`；撤销栈在 `web/js/history.js`（无 DOM 依赖，按 pageId 分组 + 单框 diff）；模型结果复用规则在 `src/storage/model-cache.js`（原文哈希 + 上下文指纹），页面存档/恢复在 `src/storage/project-store.js`。
 
 ## 明确不做（提了直接否）
 
@@ -58,7 +58,7 @@ M0 度量 → M1 修图路由（白泡直填/纹理 MI-GAN/拟声只遮字）→
 ## 当前状态与已知差距（2026-12-23）
 
 - 已落地：决策文档、仓库收口、M0 样本+脚本+基线报告、浏览器白泡分类与 flat 直填首版、自动排版断行引擎（`web/js/typeset.js` 动态规划断行：Intl.Segmenter 词边界 + 禁则 + 标点优先 + 列均衡 + 标点挤压；`scripts/lib/layout-metrics.mjs` 复用同一引擎；见 `docs/TYPESETTING.md`）、前端工作台重构、Studio 主题（默认）+ 经典主题（`classic.html`/`classic.css`，设置里可切换）、M2 复核体验（待复核队列 + 键盘判定 J/K/A/Q/Shift+A + 接受本页；`docs/UI_REDESIGN.md` M2 段）、OCR 机制重设计（ADR-11–15：默认逐块单泡识别 + 裁图缓存/空白跳过；批量拼版降级为实验开关，真实本子实测不稳；视觉节点裁块只列拆不拆行、单框复读/截断保护、截断判空后补 1 次；无对白页 `noText` 不阻塞批量；见 `docs/OCR_PIPELINE.md`）、手机算力懒人接入电脑侧（ADR-16：二维码配对 + 临时配对/模型分发通道 + 模型库 sha256 流式下载 + 设置入口/弹窗/自动回填；假手机节点沙盒 E2E 13/13；见 `docs/PHONE_NODE_DESIGN.md`）。
-- 已落地（2026-12-23，ADR-17~20）：空心/混排/分层字形风格（框级数据模型 `textStyle`/`emphasisText`/`textDepth`，见 `docs/TYPESETTING.md`）、竖排标点分表与墨迹对齐（Unicode 竖排呈现形优先，字体缺字时回退「原字 + 旋转 90°」；横排规则独立）、浏览器端 PSD 导出（每气泡一图层 + `luni`/`TySh`，Photoshop 可直接改字；当前页 / 全部页 ZIP，见 `docs/PSD_EXPORT.md`）、单框撤回 + 按 pageId 分组的撤销栈（气泡卡片「撤回」按钮、Alt+Z；见 `docs/UNDO_HISTORY.md`）、OCR 内容寻址缓存 + 翻译上下文指纹缓存、整页重置前存档（≤5 份）与一键恢复（0 次模型调用）。
+- 已落地（2026-12-23，ADR-17/18/20；ADR-19 PSD 导出已于 2026-12-24 撤回）：空心/混排/分层字形风格（框级数据模型 `textStyle`/`emphasisText`/`textDepth`，见 `docs/TYPESETTING.md`）、竖排标点分表与墨迹对齐（Unicode 竖排呈现形优先，字体缺字时回退「原字 + 旋转 90°」；横排规则独立）、单框撤回 + 按 pageId 分组的撤销栈（气泡卡片「撤回」按钮、Alt+Z；见 `docs/UNDO_HISTORY.md`）、OCR 内容寻址缓存 + 翻译上下文指纹缓存、整页重置前存档（≤5 份）与一键恢复（0 次模型调用）。
 - 过渡期遗留：`worker/server.py` 仍可在 PC 跑 CTD/LaMa；旧 UI 分支 `feat/ui-redesign`/`redesign-ui` 已清理；`review/luna-ui-fixes` 的调度/手机等超范围功能未合入 main；`feat/phone-host` 分支保留为归档（只按文件裁剪移植，安卓 App 与 CI 出包未做）。
-- 未验证：PSD 导出**未在 Photoshop 真机打开验证**（已用 GIMP 2.10.34 真实打开并渲染通过，psd-tools/Pillow 亦通过；Photopea 能解析但画布不绘制，差异未定位）；空心字内部底色固定纯白、未按气泡底色自动取样；OCR/翻译缓存命中的真实收益未在真实 Key 上计量（沙箱无云端 Key，只验证了命中即不调模型这一分支）；MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准、M2 验收目标「单页人工 ≤30 秒」（未计时实测）、手机扫码配对真机流程（安卓 App 未移植，浏览器直连数据面未接入 `web/app.js`）。
+- 未验证：空心字内部底色固定纯白、未按气泡底色自动取样；OCR/翻译缓存命中的真实收益未在真实 Key 上计量（沙箱无云端 Key，只验证了命中即不调模型这一分支）；MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准、M2 验收目标「单页人工 ≤30 秒」（未计时实测）、手机扫码配对真机流程（安卓 App 未移植，浏览器直连数据面未接入 `web/app.js`）。
 - 诚实原则：报告与提交里区分“实测”“夹具校准”“未测”，不要混写。

@@ -1,6 +1,6 @@
 # M0 度量报告（改前 / 改后对照）
 
-生成时间：2026-12-23T16:36:29.235Z ｜ 命令：`npm run verify:m0`
+生成时间：2026-12-24T00:39:12.074Z ｜ 命令：`npm run verify:m0`
 
 - 改前：`baseline-v0`（calibration-fixture） — 模拟旧路径：OCR 漏 3 框 + 1 处漏字；译文缺 2 框 + 1 处 U+FFFD；白泡只擦 82% 墨迹（残字约 18%）；固定 68px 字号导致溢出。
 - 改后：`after-v1`（browser-real-run） — 修图：web/js/white-bubble.js 实际运行（flat 直填 / texture 留给模型 / sfx 只遮字）；排版：web/js/typeset.js autoFitBoxFont + drawTypesetText 实际运行；OCR/翻译文本沿用 baseline-v0 夹具（沙箱无云端 Key）。

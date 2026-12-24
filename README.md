@@ -14,7 +14,6 @@
 - **漫画气泡断行引擎**：竖排/横排共用动态规划断行——中文词边界（Intl.Segmenter）、禁则（行首不落句读、行尾不放开括号）、标点优先断句、列/行均衡避免孤字、行尾标点可压缩、译文里换行可手动断列；浏览器绘制与 M0 度量共用同一引擎（见 `docs/TYPESETTING.md`）。
 - **竖排标点按表处理**：引号/括号转 90° 并贴字格右缘、句读点贴右上角并挤半格，优先用 Unicode 竖排呈现形、字体缺字自动回退旋转（见 `docs/TYPESETTING.md`）。
 - **实心 / 空心 / 混排三种字形**：常规台词实心、重点句反白（白底黑框）、一句话里只让关键词空心，可加投影与光晕做出层次（见 `docs/TYPESETTING.md`）。
-- **PSD 工程导出**：一键把当前页导出成 Photoshop 能直接打开的 `.psd`——原图 / 修补层 / 每个气泡各一个图层，文字带 Type Tool 信息可在 PS 里改字（见 `docs/PSD_EXPORT.md`）。
 - **单框撤回 + 撤回后复用**：气泡卡片上有「撤回」按钮、`Alt+Z` 撤回当前框；历史按页隔离不再因切页丢失；撤回整页后 OCR 与译文按内容哈希复用，重跑不再重复调用模型（见 `docs/UNDO_HISTORY.md`）。
 - **可计算的质量**：M0 五指标（回填率 / 译文覆盖率 / 残字率 / 嵌字溢出率 / 缺字率）一条命令出改前/改后对照表。
 - **零运行时依赖**：Node 18.18+（推荐 24）直接运行，无构建步骤、无 npm 运行时依赖；前端是原生 ES Modules + Canvas 2D。
@@ -49,7 +48,7 @@ npm start                     # http://127.0.0.1:3210
 
 ```bash
 npm run verify:m0         # 终端对照表 + gallery-test/reports/m0-report.md
-npm test                  # 75 项单测（含 M0 口径、PNG 编解码、P0 数据保护、OCR 批量拼版与模拟云端链路、无对白页/截断重试、复核队列、排版断行引擎与竖排标点、字形风格、单框撤回、页面存档与模型缓存、PSD 写出器与其结构回归）
+npm test                  # 70 项单测（含 M0 口径、PNG 编解码、P0 数据保护、OCR 批量拼版与模拟云端链路、无对白页/截断重试、复核队列、排版断行引擎与竖排标点、字形风格、单框撤回、页面存档与模型缓存）
 ```
 
 当前基线（详见 [docs/M0_METRICS.md](docs/M0_METRICS.md) 与 [gallery-test/reports/m0-report.md](gallery-test/reports/m0-report.md)）：
@@ -67,12 +66,10 @@ npm test                  # 75 项单测（含 M0 口径、PNG 编解码、P0 �
 ## 测试与验证脚本
 
 ```bash
-npm test                                   # node --test（75 项）
+npm test                                   # node --test（70 项）
 npm run verify-ocr                         # OCR 响应解析冒烟
 npm run verify:m0                          # M0 对照表
 npm run verify:m0:refresh                  # 重新生成样张/夹具/after 实测（需 python3 + PIL + playwright）
-node scripts/psd-sample.mjs                 # 生成样例 PSD（gallery-test/psd/），用 Photoshop 验证分层与文字图层
-node scripts/psd-verify.mjs                  # 用 GIMP 真实打开导出的 PSD 并导出合成 PNG（第三方校验）
 node scripts/m0-browser-run.mjs            # 浏览器白泡直填 + 自动适字号实测
 node scripts/ui-smoke.mjs                  # 可选：无头浏览器界面冒烟（需全局 playwright）
 node scripts/seed-demo.mjs                 # 可选：用 3 张样张灌演示工程
@@ -98,7 +95,6 @@ projects/                本地工程数据（不入库）
 - [docs/M0_METRICS.md](docs/M0_METRICS.md) — 五指标口径、样张协议、复现命令
 - [docs/OCR_PIPELINE.md](docs/OCR_PIPELINE.md) — OCR 批量拼版、计费口径、准确率保护与验证状态
 - [docs/TYPESETTING.md](docs/TYPESETTING.md) — 自动排版与断行引擎（禁则/词边界/标点优先/均衡/标点挤压）与竖排标点规则、实心·空心·混排字形风格
-- [docs/PSD_EXPORT.md](docs/PSD_EXPORT.md) — PSD 工程导出：分层结构、文字图层与 TySh 描述块、格式细节与验证方法
 - [docs/UNDO_HISTORY.md](docs/UNDO_HISTORY.md) — 单框撤回、按页隔离的历史、撤回后的 OCR/译文复用与页面存档
 - [docs/UI_REDESIGN.md](docs/UI_REDESIGN.md) — 前端重构与 Studio / 经典两套主题的信息架构说明
 - [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md) — 产品与引擎原则

@@ -6,7 +6,6 @@ import { api, escapeHtml, loadImage, readFileAsDataUrl } from './js/api.js';
 import { pageReviewInfo, reviewBoxIds } from './js/page-status.js';
 import { hydrateIcons } from './js/icons.js';
 import { PRESETS, autoFitBoxFont, drawTypesetText } from './js/typeset.js';
-import { buildPsd, downloadBinary } from './js/psd-writer.js';
 import { buildBubbleCollage } from './js/collage.js';
 import { buildZipBlob, canvasToPngBytes } from './js/zip.js';
 import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine.js';
@@ -38,8 +37,6 @@ const els = {
   fullPageOcrBtn: document.getElementById('fullPageOcrBtn'),
 
   exportPngBtn: document.getElementById('exportPngBtn'),
-  exportPsdBtn: document.getElementById('exportPsdBtn'),
-  exportAllPsdBtn: document.getElementById('exportAllPsdBtn'),
   exportAllZipBtn: document.getElementById('exportAllZipBtn'),
   workerBadge: document.getElementById('workerBadge'),
   saveProjectBtn: document.getElementById('saveProjectBtn'),
@@ -1039,108 +1036,6 @@ async function exportAllPagesZip() {
   }
 }
 
-/**
- * 组装当前页的 PSD 图层：原图 / AI 修补 / 人工修补 / 每个气泡一个文字图层。
- * 文字图层带 Type Tool 描述块，Photoshop 里可直接改字。
- */
-function buildPagePsdLayers(page) {
-  const W = state.rawImg?.naturalWidth || page.width || 0;
-  const H = state.rawImg?.naturalHeight || page.height || 0;
-  if (!W || !H) return null;
-  const layers = [];
-
-  const raw = document.createElement('canvas');
-  raw.width = W; raw.height = H;
-  if (state.rawImg) raw.getContext('2d').drawImage(state.rawImg, 0, 0);
-  layers.push({ name: '原图', canvas: raw, x: 0, y: 0 });
-
-  const pushLayerCanvas = (name, srcCanvas) => {
-    if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) return;
-    const cv = document.createElement('canvas');
-    cv.width = W; cv.height = H;
-    cv.getContext('2d').drawImage(srcCanvas, 0, 0);
-    layers.push({ name, canvas: cv, x: 0, y: 0 });
-  };
-  pushLayerCanvas('AI 修补', state.autoCanvas);
-  pushLayerCanvas('人工修补', state.paintCanvas);
-
-  for (const box of page.boxes || []) {
-    if (!box.translatedText || !box.translatedText.trim()) continue;
-    if (isSfxKept(box)) continue;
-    const bx = Math.round(box.x * W);
-    const by = Math.round(box.y * H);
-    const bw = Math.max(1, Math.round(box.w * W));
-    const bh = Math.max(1, Math.round(box.h * H));
-    const pad = 6;
-    const cv = document.createElement('canvas');
-    cv.width = bw + pad * 2;
-    cv.height = bh + pad * 2;
-    const ctx = cv.getContext('2d');
-    ctx.translate(pad - bx, pad - by);
-    drawTypesetText(ctx, box, W, H, 1);
-    const label = `#${box.order} ${(box.translatedText || '').trim()}`.slice(0, 120);
-    layers.push({ name: label, canvas: cv, x: bx - pad, y: by - pad, text: box.translatedText });
-  }
-  return { width: W, height: H, layers };
-}
-
-/** 导出当前页 PSD（分层 + 可编辑文字图层）。 */
-function exportCurrentPagePsd() {
-  const page = currentPage();
-  if (!page) return showToast('请先选中一页', 'error');
-  if (!state.rawImg) return showToast('本页图片尚未加载', 'error');
-  try {
-    const built = buildPagePsdLayers(page);
-    if (!built) return showToast('本页尺寸信息缺失，无法导出 PSD', 'error');
-    const composite = canvas.renderCompositeNow(document.createElement('canvas'), true);
-    const bytes = buildPsd({ width: built.width, height: built.height, composite, layers: built.layers });
-    const base = String(page.originalFilename || 'page').replace(/\\.[^.]+$/, '');
-    downloadBinary(`${base}.psd`, bytes);
-    const textLayers = built.layers.filter((l) => l.text).length;
-    showToast(`已导出 PSD：${built.layers.length} 个图层（其中 ${textLayers} 个可编辑文字图层）`, 'success', 4200);
-    setStatus(`PSD 导出完成：${built.width}×${built.height}，${built.layers.length} 个图层`);
-  } catch (err) {
-    showToast(`PSD 导出失败: ${err.message}`, 'error');
-    setStatus(`PSD 导出失败: ${err.message}`);
-  }
-}
-
-/** 批量导出全部页 PSD（每页一个文件，打包成 ZIP）。 */
-async function exportAllPagesPsdZip() {
-  const pages = state.project?.pages || [];
-  if (!pages.length) return showToast('工程里还没有页面', 'error');
-  await saveProjectNow({ silent: true });
-  setStatus(`正在导出 ${pages.length} 页 PSD...`);
-  const entries = [];
-  const savedPageId = state.pageId;
-  try {
-    for (let i = 0; i < pages.length; i++) {
-      const p = pages[i];
-      if (p.id !== state.pageId) await selectPage(p.id, { skipFlush: true });
-      const built = buildPagePsdLayers(p);
-      if (!built) continue;
-      const composite = canvas.renderCompositeNow(document.createElement('canvas'), true);
-      const bytes = buildPsd({ width: built.width, height: built.height, composite, layers: built.layers });
-      const base = p.originalFilename.replace(/\\.[^.]+$/, '');
-      entries.push({ name: `${String(i + 1).padStart(2, '0')}_${base}.psd`, bytes: new Uint8Array(bytes) });
-    }
-    const zipBlob = buildZipBlob(entries);
-    const url = URL.createObjectURL(zipBlob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(state.project.name || 'manga').replace(/[\\/:*?"<>|]/g, '_')}_psd.zip`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast(`已导出 ${entries.length} 页 PSD`, 'success');
-  } catch (err) {
-    showToast(`PSD 导出失败: ${err.message}`, 'error');
-  } finally {
-    if (savedPageId && savedPageId !== state.pageId) {
-      await selectPage(savedPageId, { skipFlush: true });
-    }
-  }
-}
-
 function deleteSelectedBox() {
   const page = currentPage();
   if (!page || !state.selectedBoxId) return;
@@ -1565,14 +1460,6 @@ function bindEvents() {
   els.exportAllZipBtn.addEventListener('click', () => {
     document.getElementById('exportPop').open = false;
     exportAllPagesZip();
-  });
-  els.exportPsdBtn?.addEventListener('click', () => {
-    document.getElementById('exportPop').open = false;
-    exportCurrentPagePsd();
-  });
-  els.exportAllPsdBtn?.addEventListener('click', () => {
-    document.getElementById('exportPop').open = false;
-    exportAllPagesPsdZip();
   });
 
   // Tool Rail & Contextual Optbar
