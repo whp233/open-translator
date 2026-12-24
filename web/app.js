@@ -34,6 +34,7 @@ const els = {
   runAllBtn: document.getElementById('runAllBtn'),
   runBatchAllBtn: document.getElementById('runBatchAllBtn'),
   detectParamsBtn: document.getElementById('detectParamsBtn'),
+  segmentBtn: document.getElementById('segmentBtn'),
   fullPageOcrBtn: document.getElementById('fullPageOcrBtn'),
 
   exportPngBtn: document.getElementById('exportPngBtn'),
@@ -623,6 +624,49 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
   } catch (err) {
     showToast(`切框失败: ${err.message}`, 'error');
     setStatus(`切框失败: ${err.message}`);
+    return false;
+  } finally {
+    busyStage = null;
+    renderPipeline();
+  }
+}
+
+async function runSegmentStage(page = currentPage()) {
+  if (!page) { showToast('请先导入并选中一页漫画', 'error'); return false; }
+  if (!page.boxes?.length) { showToast('请先切框或手动画框', 'error'); return false; }
+  const beforeBoxes = cloneBoxes(page.boxes);
+  busyStage = 'detect';
+  renderPipeline();
+  setStatus('正在按气泡轮廓识别文字区域（形状 + 文字块）...');
+  try {
+    const res = await api('/api/worker/segment', {
+      method: 'POST',
+      body: JSON.stringify({
+        projectId: state.project.id,
+        pageId: page.id,
+        workerUrl: state.settings.workerUrl,
+        workerToken: state.settings.workerToken || '',
+      }),
+    });
+    if (Array.isArray(res.page?.boxes)) page.boxes = res.page.boxes;
+    if (res.page?.regionsFile) page.regionsFile = res.page.regionsFile;
+    const W = state.rawImg?.naturalWidth || page.width || 0;
+    const H = state.rawImg?.naturalHeight || page.height || 0;
+    for (const box of page.boxes) autoFitBoxFont(box, W, H);
+    history.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: '重识气泡区域' });
+    canvas.requestComposite();
+    renderBoxList(els);
+    renderPipeline();
+    await saveProjectNow({ silent: true });
+    const st = res.stats || {};
+    const splitCount = Object.keys(res.splits || {}).length;
+    const shapeCount = page.boxes.filter((b) => b.shape?.profile).length;
+    showToast(`气泡区域识别完成：${st.regions ?? page.boxes.length} 个区域（${shapeCount} 个带形状${splitCount ? `，拆分了 ${splitCount} 个并框` : ''}）`, 'info', 4200);
+    setStatus(`区域识别完成：${st.regions ?? page.boxes.length} 个区域 / ${st.bubbles ?? 0} 气泡 / ${st.noBubble ?? 0} 无气泡${splitCount ? ` / 拆分 ${splitCount} 框（已标记需复核）` : ''}`);
+    return true;
+  } catch (err) {
+    showToast(`区域识别失败: ${err.message}`, 'error');
+    setStatus(`区域识别失败: ${err.message}`);
     return false;
   } finally {
     busyStage = null;
@@ -2087,6 +2131,7 @@ function bindEvents() {
     showToast('设置已保存到本地浏览器', 'success');
   });
 
+  els.segmentBtn?.addEventListener('click', () => runSegmentStage());
   els.detectParamsBtn.addEventListener('click', () => {
     document.getElementById('batchPop').open = false;
     els.detectConfInput.value = String(state.settings.detectConf ?? 0.38);

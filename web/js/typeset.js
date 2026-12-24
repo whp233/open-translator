@@ -1,3 +1,5 @@
+import { layoutInShape, spanAt, profileCentroid } from './layout/shape.js';
+
 export const FONT_FAMILIES = {
   // 优先汉化组字体包（基本字体 7 款：兰亭中黑/大黑、准雅宋/特雅宋、华康圆体 W5/W7/W9）。
   // 字体装在系统里（Windows 右键安装 / fontconfig）时浏览器可直接命中；缺字体时按顺序回退到系统字体。
@@ -131,6 +133,8 @@ const BREAK_COST_WORD = 2.6; // 断在词内部（最不自然）
 const BREAK_COST_CHAR = 0.55; // 断在词与词之间
 const BREAK_COST_CLAUSE = 0.08; // 断在逗号/顿号等分句后
 const AWKWARD_START_COST = 0.75; // 断在虚词/语气词前面
+const PARTICLE_START_COST = 6.0; // 断在「的/了/着」前面：按组内标准视为列首违规，重罚（可避免时必避开，极窄框才会被迫）
+const PARTICLE_START = new Set(Array.from('的了着'));
 const AWKWARD_END_COST = 0.45; // 断在介词/连词/副词后面
 const MEASURE_WORD_COST = 1.0; // 拆开「2024 年」「第 1 話」这类数量词
 const MEASURE_WORDS = new Set(Array.from('年个次天人分秒岁月日号元块米位名本张只条件句页话点些些'));
@@ -276,7 +280,8 @@ function breakPenalty(prev, next) {
   if (prev.kind === 'space' || next.kind === 'space') return 0.08;
   let p = BREAK_COST_CHAR;
   if (last && AWKWARD_LINE_END.has(last)) p += AWKWARD_END_COST;
-  if (next.kind === 'char' && AWKWARD_LINE_START.has(next.text)) p += AWKWARD_START_COST;
+  if (next.kind === 'char' && PARTICLE_START.has(next.text)) p += PARTICLE_START_COST;
+  else if (next.kind === 'char' && AWKWARD_LINE_START.has(next.text)) p += AWKWARD_START_COST;
   // 数量词/序数词尽量不拆：2024 年、第 1 话
   if (prev.kind === 'latin' && /^[0-9]+$/.test(prev.text) && next.kind === 'char' && MEASURE_WORDS.has(next.text)) {
     p += MEASURE_WORD_COST;
@@ -327,7 +332,7 @@ function greedyLines(tokens, limit) {
   return lines;
 }
 
-function layoutParagraphTokens(tokens, limit, maxLines) {
+export function layoutParagraphTokens(tokens, limit, maxLines) {
   // 把超过整行/整列宽度的不可拆 token 退化为逐字符
   const toks = [];
   for (const tok of tokens) {
@@ -720,7 +725,7 @@ function isHollowToken(st, tok, ranges) {
   return tokenIsEmphasis(tok, ranges);
 }
 
-export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
+function drawTypesetTextRect(c, box, canvasW, canvasH, scale = 1) {
   const bx = box.x * canvasW;
   const by = box.y * canvasH;
   const bw = box.w * canvasW;
@@ -902,7 +907,7 @@ function fitsInsideBox(box, fontSize, bw, bh) {
   return layout.lines.length * fontSize * (st.lineHeight + 0.05) <= usableH;
 }
 
-export function autoFitBoxFont(box, imgW, imgH) {
+function autoFitBoxFontRect(box, imgW, imgH) {
   const txt = (box.translatedText || '').trim();
   if (!txt || !imgW || !imgH) return;
   const bw = box.w * imgW;
@@ -917,4 +922,282 @@ export function autoFitBoxFont(box, imgW, imgH) {
     }
   }
   box.fontSize = chosen;
+}
+
+/* ============================================================
+   形状感知排版（layout v2）：以气泡安全区剖面为容器
+   box.shape.profile 存在时启用；否则回退到矩形版（v1）。
+   设计见 docs/REFACTOR_PLAN_2026-12-24.md §3.2
+   ============================================================ */
+
+export function hasShapeProfile(box) {
+  const p = box?.shape?.profile;
+  return Boolean(p && Array.isArray(p.yTop) && p.yTop.length && Array.isArray(p.yBot) && p.yBot.length);
+}
+
+function shapeMeasure(st, fontSize) {
+  if (measureCtx) {
+    measureCtx.font = `${st.weight} ${fontSize}px ${st.fontCss}`;
+    return (t) => measureCtx.measureText(t).width;
+  }
+  return (t) => estimateTextWidth(t, fontSize);
+}
+
+function sliceProfile(profile, vertical, offPx) {
+  const step = profile.step || 2;
+  const k = Math.max(0, Math.round(offPx / step));
+  if (vertical) {
+    return {
+      ...profile,
+      yTop: profile.yTop.slice(k),
+      yBot: profile.yBot.slice(k),
+      w: Math.max(0, (profile.w || 0) - k * step),
+    };
+  }
+  return {
+    ...profile,
+    xLeft: profile.xLeft.slice(k),
+    xRight: profile.xRight.slice(k),
+    h: Math.max(0, (profile.h || 0) - k * step),
+  };
+}
+
+/**
+ * 在气泡剖面里排整段文本。
+ * @returns {{cols: Array<{tokens:Array,x:number,top:number,bot:number,height:number,cap:number}>, valid:boolean, fill:number, charStep:number, lineStep:number}}
+ */
+export function layoutShapeText({ text, vertical, fontSize, lineHeight = 1.2, profile, measure, maxCols = 16 }) {
+  const mode = vertical ? 'vertical' : 'horizontal';
+  const adv = tokenAdvanceFactory(mode, fontSize, measure);
+  const charStep = vertical ? fontSize * 1.05 : fontSize;
+  const lineStep = vertical ? fontSize * lineHeight : fontSize * (lineHeight + 0.05);
+  const paras = String(text || '').split(/\n/).map((p) => p.trim()).filter(Boolean);
+  if (!paras.length) return { cols: [], valid: true, fill: 0, charStep, lineStep };
+
+  const cols = [];
+  let valid = true;
+  let fillSum = 0;
+  let fillN = 0;
+  let offset = 0;
+  for (const para of paras) {
+    const toks = tokenizeText(para);
+    if (!toks.length) continue;
+    assignWordIds(toks, para);
+    for (const t of toks) t.advance = adv(t);
+    const prof = offset > 0 ? sliceProfile(profile, vertical, offset) : profile;
+    const res = layoutInShape({
+      tokens: toks,
+      vertical,
+      fontSize,
+      lineHeight,
+      profile: prof,
+      dpLayout: layoutParagraphTokens,
+      maxCols,
+    });
+    if (!res.valid || !res.cols.length) { valid = false; break; }
+    for (const c of res.cols) cols.push({ ...c, x: c.x + offset });
+    fillSum += res.fill * res.n;
+    fillN += res.n;
+    offset += res.n * lineStep;
+    if (offset > (vertical ? profile.w : profile.h) + 1) { valid = false; break; }
+  }
+  return { cols, valid, fill: fillN ? fillSum / fillN : 1, charStep, lineStep };
+}
+
+/** 适框字号（v2）：以原文字高为基准，在气泡剖面里找能放下的最大字号。 */
+function autoFitBoxFontShape(box, imgW, imgH) {
+  const text = String(box.translatedText || '').trim();
+  if (!text || !imgW || !imgH) return;
+  const st = resolveBoxStyle(box);
+  const vertical = box.writingMode === 'vertical';
+  const profile = box.shape.profile;
+  const minDim = Math.max(8, Math.min(profile.w, profile.h));
+  const glyphH = Number(box.src?.glyphH) || 0;
+  const fs0 = glyphH > 0 ? glyphH / 0.88 : minDim * 0.14;
+  const fsMin = Math.max(8, Math.round(fs0 * 0.55));
+  const fsMax = Math.min(96, Math.max(fsMin, Math.round(fs0 * 1.25)), Math.round(minDim * 0.62));
+  const start = Math.max(fsMin, Math.min(fsMax, Math.round(fs0)));
+
+  const tryAt = (fs) => {
+    const lay = layoutShapeText({
+      text, vertical, fontSize: fs, lineHeight: st.lineHeight, profile, measure: shapeMeasure(st, fs),
+    });
+    return lay.valid && lay.cols.length ? lay : null;
+  };
+
+  let chosen = null;
+  for (let fs = start; fs >= fsMin; fs--) {
+    const lay = tryAt(fs);
+    if (lay) { chosen = { fs, lay, fit: fs === start ? 'auto' : 'shrunk' }; break; }
+  }
+  if (!chosen) {
+    box.fontSize = fsMin;
+    box.layoutOverflow = true;
+    box.layout = { fontSize: fsMin, fit: 'manual', overflow: true };
+    return;
+  }
+  // 气泡明显富余（空置率高）时尝试放大，但不超过原文字高 1.25 倍
+  if (chosen.lay.fill > 0.55) {
+    for (let fs = chosen.fs + 1; fs <= fsMax; fs++) {
+      const lay = tryAt(fs);
+      if (lay && lay.fill <= 0.55) { chosen = { fs, lay, fit: 'grown' }; break; }
+    }
+  }
+  box.fontSize = chosen.fs;
+  box.layoutOverflow = false;
+  box.layout = {
+    fontSize: chosen.fs,
+    fit: chosen.fit,
+    overflow: false,
+    fill: Number(chosen.lay.fill.toFixed(3)),
+    cols: chosen.lay.cols.length,
+  };
+}
+
+function drawTypesetTextShape(c, box, canvasW, canvasH, scale = 1) {
+  const bx = box.x * canvasW;
+  const by = box.y * canvasH;
+  const bw = box.w * canvasW;
+  const bh = box.h * canvasH;
+  const text = String(box.translatedText || '').trim();
+  if (!text) return { overflow: false };
+
+  const st = resolveBoxStyle(box);
+  const vertical = box.writingMode === 'vertical';
+  const profile = box.shape.profile;
+  const rotation = st.rotation * (Math.PI / 180);
+  const ranges = st.textStyle === 'mixed' ? emphasisRanges(text, st.emphasisText) : [];
+  // 无气泡（压在画面上）：自动加投影 + 白色光晕保证可读（不改框数据）
+  const depth = box.shape.kind === 'none' ? Math.max(2, st.textDepth) : st.textDepth;
+
+  const k = profile.w ? bw / profile.w : 1; // 剖面像素 → 画布像素
+  const fsImg = Math.max(10, Number(st.fontSize) || 22);
+  const fontSize = Math.max(8, Math.round(fsImg * k));
+  const baseFont = `${st.weight} ${fontSize}px ${st.fontCss}`;
+
+  c.save();
+  c.font = baseFont;
+  const measure = (t) => { c.font = `${st.weight} ${fsImg}px ${st.fontCss}`; return c.measureText(t).width; };
+  const layout = layoutShapeText({ text, vertical, fontSize: fsImg, lineHeight: st.lineHeight, profile, measure });
+  const overflow = !layout.valid || layout.cols.some((col) => col.height > col.cap + 1);
+  // 度量 v2：字格越界数 + 断行违规（列首助词/标点、孤字列），供 shape-report 统计
+  let cellsTotal = 0;
+  let cellsOut = 0;
+  const violations = [];
+  if (layout.valid) {
+    for (let ci = 0; ci < layout.cols.length; ci++) {
+      const col = layout.cols[ci];
+      let cursor = (col.top + col.bot) / 2 - col.height / 2;
+      for (const tok of col.tokens) {
+        cellsTotal += 1;
+        if (cursor < col.top - 0.5 || cursor + tok.advance > col.bot + 0.5) cellsOut += 1;
+        cursor += tok.advance;
+      }
+      // 列首规则只约束「断出来的列」（第 0 列开头是原文本自然起点，不算违规）
+      const first = ci > 0 ? col.tokens[0] : null;
+      if (first) {
+        const ch = Array.from(String(first.text || ''))[0] || '';
+        if ('的了着'.includes(ch)) violations.push({ type: 'lineStartParticle', ch });
+        if (isPunctChar(ch)) violations.push({ type: 'lineStartPunct', ch });
+        if (layout.cols.length > 1 && ci > 0 && col.tokens.length === 1 && Array.from(String(first.text || '')).length <= 1) {
+          violations.push({ type: 'orphanCol', ch });
+        }
+      }
+    }
+  }
+
+  c.translate(bx + bw / 2, by + bh / 2);
+  if (rotation !== 0) c.rotate(rotation);
+  c.lineJoin = 'round';
+
+  for (const col of layout.cols) {
+    if (vertical) {
+      const x = col.x * k - bw / 2;
+      let cursorY = ((col.top + col.bot) / 2 - col.height / 2) * k - bh / 2;
+      for (const tok of col.tokens) {
+        const cellTop = cursorY;
+        const cellBottom = cursorY + tok.advance * k;
+        const y = (cellTop + cellBottom) / 2;
+        cursorY = cellBottom;
+        const len = Array.from(tok.text).length;
+        const isLatin = tok.kind === 'latin';
+        const isPair = tok.kind === 'pair';
+        const runFont = (isPair || (isLatin && len <= 2)) ? Math.round(fontSize * 0.78) : fontSize;
+        c.save();
+        c.translate(x, y);
+        c.font = `${st.weight} ${runFont}px ${st.fontCss}`;
+        let display = tok.text;
+        let rotate = false;
+        let dx = 0;
+        let dy = 0;
+        if (isPair || (isLatin && len <= 2)) {
+          rotate = false;
+        } else if (isLatin) {
+          rotate = true;
+        } else {
+          const plan = planVerticalGlyph(tok, {
+            fontSize: runFont,
+            weight: st.weight,
+            fontCss: st.fontCss,
+            drawX: x,
+            drawY: y,
+            columnRight: x + fontSize / 2,
+            cellTop,
+            cellBottom,
+          });
+          display = plan.display;
+          rotate = plan.rotate;
+          dx = plan.dx;
+          dy = plan.dy;
+        }
+        if (dx || dy) c.translate(dx, dy);
+        if (rotate) c.rotate(Math.PI / 2);
+        paintTextRun(c, display, st, {
+          fontSize: runFont,
+          hollow: isHollowToken(st, tok, ranges),
+          scale,
+          depth,
+        });
+        c.restore();
+      }
+    } else {
+      // 横排：col.x 是行中心 y，top/bot 是该行可用左右界
+      const y = col.x * k - bh / 2;
+      let cursorX = ((col.top + col.bot) / 2 - col.height / 2) * k - bw / 2;
+      for (const tok of col.tokens) {
+        const w = tok.advance * k;
+        c.save();
+        c.translate(cursorX + w / 2, y);
+        c.font = baseFont;
+        if (tok.condensed) {
+          const ink = measureInkBox(tok.text, st.weight, st.fontCss);
+          if (ink) {
+            const kk = fontSize / INK_REF_PX;
+            c.translate(-(ink.x0 + ink.x1) * kk / 2, 0);
+          }
+        }
+        paintTextRun(c, tok.text, st, {
+          fontSize,
+          hollow: isHollowToken(st, tok, ranges),
+          scale,
+          depth,
+        });
+        c.restore();
+        cursorX += w;
+      }
+    }
+  }
+  c.restore();
+  return { overflow, violations, cellsTotal, cellsOut, cols: layout.cols.length };
+}
+
+/* ---------------- v1 / v2 调度 ---------------- */
+export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
+  if (hasShapeProfile(box)) return drawTypesetTextShape(c, box, canvasW, canvasH, scale);
+  return drawTypesetTextRect(c, box, canvasW, canvasH, scale);
+}
+
+export function autoFitBoxFont(box, imgW, imgH) {
+  if (hasShapeProfile(box)) return autoFitBoxFontShape(box, imgW, imgH);
+  return autoFitBoxFontRect(box, imgW, imgH);
 }

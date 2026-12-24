@@ -80,6 +80,21 @@ export async function inpaintWithWorker({
   });
 }
 
+export async function segmentWithWorker({
+  workerUrl,
+  workerToken = '',
+  imageBase64,
+  maskBase64 = '',
+  boxes = [],
+}) {
+  return callWorker(workerUrl, '/segment', {
+    method: 'POST',
+    workerToken,
+    body: { imageBase64, maskBase64, boxes },
+    timeoutMs: 90000,
+  });
+}
+
 export async function cropWithWorker({
   workerUrl,
   workerToken = '',
