@@ -13,6 +13,7 @@ import os
 import platform
 import secrets
 import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,10 @@ except ImportError:
     ort = None
 
 ROOT_DIR = Path(__file__).resolve().parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from segment import build_regions  # noqa: E402
 MODELS_DIR = Path(os.environ.get("OT_MODELS_DIR", ROOT_DIR / "models"))
 CTD_MODEL_PATH = MODELS_DIR / "comictextdetector.pt.onnx"
 LAMA_CANDIDATES = [
@@ -197,6 +202,39 @@ class VisionEngine:
             "height": h,
             "boxes": boxes,
             "maskDataUrl": encode_mask_png_data_url(mask),
+        }
+
+    # -------------------- 1.5 气泡区域分割（region = 气泡形状 + 文字块） --------------------
+    def segment(self, img_rgb: np.ndarray, mask_u8=None, boxes=None):
+        t0 = time.time()
+        h, w = img_rgb.shape[:2]
+        boxes = list(boxes or [])
+        if not boxes:
+            return {
+                "regions": [],
+                "splits": {},
+                "stats": {"boxes": 0, "regions": 0, "splits": 0, "elapsedMs": 0},
+                "width": w,
+                "height": h,
+                "labelMapDataUrl": "",
+            }
+        text_mask = None
+        if mask_u8 is not None and getattr(mask_u8, "shape", None) is not None and mask_u8.shape[:2] == (h, w):
+            text_mask = mask_u8
+        res = build_regions(img_rgb, text_mask, boxes)
+        label = res["labelMap"].astype(np.uint8)
+        buf = io.BytesIO()
+        Image.fromarray(label, mode="L").save(buf, format="PNG", optimize=True)
+        label_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+        stats = dict(res.get("stats") or {})
+        stats["elapsedMs"] = int((time.time() - t0) * 1000)
+        return {
+            "regions": res["regions"],
+            "splits": res["splits"],
+            "stats": stats,
+            "width": w,
+            "height": h,
+            "labelMapDataUrl": label_url,
         }
 
     def _detect_ctd_onnx(self, sess, img_rgb: np.ndarray, conf_thresh=0.4, input_size=1024):
@@ -497,6 +535,8 @@ class VisionEngine:
         solid_filled = 0
         lama_inpainted = 0
         fallback_inpainted = 0
+        shape_clipped = 0
+        residual_repaired = 0
 
         if mask_u8 is None or mask_u8.shape[:2] != (h, w):
             mask_u8 = np.zeros((h, w), dtype=np.uint8)
@@ -536,6 +576,24 @@ class VisionEngine:
             box_rgb = img_rgb[by1:by2, bx1:bx2]
             box_gray = cv2.cvtColor(box_rgb, cv2.COLOR_RGB2GRAY)
             bh_box, bw_box = box_mask.shape
+
+            # 区域约束：有气泡轮廓（shape.polygon）时把擦除范围限制在气泡内部，
+            # 避免伤到分格线 / 气泡描边 / 框外人物；无气泡（kind=none，压在画面上）不裁剪。
+            shape = b.get("shape") if isinstance(b.get("shape"), dict) else None
+            inside_bool = None
+            if shape and shape.get("kind") != "none" and isinstance(shape.get("polygon"), list) and len(shape["polygon"]) >= 3:
+                pts = []
+                for p in shape["polygon"]:
+                    if not isinstance(p, (list, tuple)) or len(p) < 2:
+                        continue
+                    pts.append([int(round(float(p[0]) * w)) - bx1, int(round(float(p[1]) * h)) - by1])
+                if len(pts) >= 3:
+                    poly_u8 = np.zeros((bh_box, bw_box), np.uint8)
+                    cv2.fillPoly(poly_u8, [np.array(pts, dtype=np.int32)], 1)
+                    if int(poly_u8.sum()) > int(0.15 * bh_box * bw_box):
+                        inside_bool = poly_u8 > 0
+                        box_mask = np.where(inside_bool, box_mask, 0).astype(np.uint8)
+                        shape_clipped += 1
 
             # 取内缩 12% 的核心背景区判定是否为纯色/白底气泡（网点需 >90% 单一色才算纯色，避免误把网点当纯白）
             ix1, ix2 = int(bw_box * 0.12), max(int(bw_box * 0.88), int(bw_box * 0.12) + 1)
@@ -609,6 +667,24 @@ class VisionEngine:
                 halo_band = cv2.subtract(cv2.dilate(box_mask, halo_k, iterations=1), box_mask) > 0
                 halo_ink = np.logical_and(halo_band, box_gray.astype(np.float32) < bg_luma - 32.0)
                 target = np.logical_or(box_mask > 127, halo_ink)
+                if inside_bool is not None:
+                    target = np.logical_and(target, inside_bool)
+                    # 残字自检：气泡内仍是孤立的深色墨迹（非描边、非大块人物）补进擦除，避免漏字残影
+                    resid = np.logical_and(box_gray < bg_luma - 38, np.logical_and(inside_bool, ~target)).astype(np.uint8)
+                    if int(resid.sum()) >= 6:
+                        n_res, res_lbl, res_stats, _ = cv2.connectedComponentsWithStats(resid, connectivity=8)
+                        near_edge = cv2.dilate((~inside_bool).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1) > 0
+                        for rid in range(1, n_res):
+                            rx, ry, rw_c, rh_c, ra = res_stats[rid]
+                            if ra < 6 or ra > 0.04 * (bh_box * bw_box):
+                                continue
+                            if rw_c > bw_box * 0.45 or rh_c > bh_box * 0.45:
+                                continue
+                            comp = res_lbl == rid
+                            if np.any(np.logical_and(comp, near_edge)):
+                                continue
+                            target |= comp
+                            residual_repaired += 1
                 repair_rgba[by1:by2, bx1:bx2, :3][target] = fill_color
                 repair_rgba[by1:by2, bx1:bx2, 3][target] = 255
                 solid_filled += 1
@@ -644,6 +720,8 @@ class VisionEngine:
                             extra_ink[comp_mask] = 255
                     if extra_ink.max() > 0:
                         box_mask = np.maximum(box_mask, extra_ink)
+                    if inside_bool is not None:
+                        box_mask = np.where(inside_bool, box_mask, 0).astype(np.uint8)
                 if box_mask.max() > 0:
                     complex_crops.append((bx1, by1, bx2, by2, box_mask))
 
@@ -685,6 +763,8 @@ class VisionEngine:
                 "solidFilled": solid_filled,
                 "lamaInpainted": lama_inpainted,
                 "fallbackInpainted": fallback_inpainted,
+                "shapeClipped": shape_clipped,
+                "residualRepaired": residual_repaired,
                 "elapsedMs": elapsed_ms,
             },
         }
@@ -976,6 +1056,12 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     pad_px=int(body.get("padPx", 96)),
                     dilate_px=int(body.get("dilatePx", 2)),
                 )
+                return self._send_json(200, result)
+
+            if self.path == "/segment":
+                img_rgb = decode_data_url_to_rgb(body["imageBase64"])
+                mask_u8 = decode_data_url_to_mask(body.get("maskBase64", ""))
+                result = ENGINE.segment(img_rgb, mask_u8, boxes=body.get("boxes", []))
                 return self._send_json(200, result)
 
             if self.path == "/unload":

@@ -10,7 +10,8 @@ import { parseCollageOcrText } from './ocr/collage.js';
 import { translateMangaBoxes, extractWorkGlossary, listAvailableModels } from './translate/deepseek-chat.js';
 import { findPunctuationMismatches, buildPunctuationFixHint, pickBetterPunctuation } from './translate/punct-loop.js';
 import { hostname, networkInterfaces } from 'node:os';
-import { checkWorkerHealth, cropWithWorker, detectWithWorker, inpaintWithWorker } from './worker/vision-client.js';
+import { checkWorkerHealth, cropWithWorker, detectWithWorker, inpaintWithWorker, segmentWithWorker } from './worker/vision-client.js';
+import { applyRegionsToBoxes } from './regions.js';
 import { ProjectStore } from './storage/project-store.js';
 import { hashText, contextSignature, lookupCache, mergeCache } from './storage/model-cache.js';
 import { createPhonePairing, renderQrSvg } from './phone-pairing.js';
@@ -167,7 +168,33 @@ export function createAppServer({
           const savedMask = await store.saveLayerPng(body.projectId, page.id, 'mask', detected.maskDataUrl);
           maskFile = savedMask.maskFile;
         }
-        const detectedBoxes = Array.isArray(detected.boxes) ? detected.boxes : [];
+        const rawDetectedBoxes = Array.isArray(detected.boxes) ? detected.boxes : [];
+
+        // 区域化（region）：切框后立刻按气泡轮廓生成 shape/src/scope，排版 v2 直接可用。
+        // 纯本地 CV、失败不阻塞切框（旧框自动降级为矩形 v1 路径）。
+        let detectedBoxes = rawDetectedBoxes;
+        let segmentation = null;
+        let regionsFile = page.regionsFile || null;
+        if (rawDetectedBoxes.length > 0) {
+          try {
+            const seg = await segmentWithWorker({
+              workerUrl,
+              workerToken,
+              imageBase64,
+              maskBase64: detected.maskDataUrl || '',
+              boxes: rawDetectedBoxes,
+            });
+            const merged = applyRegionsToBoxes(rawDetectedBoxes, seg.regions || []);
+            detectedBoxes = merged.boxes;
+            segmentation = { stats: seg.stats, splits: merged.splits };
+            if (seg.labelMapDataUrl) {
+              const savedRegions = await store.saveLayerPng(body.projectId, page.id, 'regions', seg.labelMapDataUrl);
+              regionsFile = savedRegions.regionsFile;
+            }
+          } catch (segErr) {
+            console.warn('[segment] 区域分割失败，退回矩形框:', segErr.message);
+          }
+        }
         // P0 数据丢失保护：CTD 返回 0 框时保留原有气泡与译文（常见于封面/纯拟声页）
         const preserved = detectedBoxes.length === 0 && (page.boxes || []).length > 0;
         const savedProj = await store.updateProject(body.projectId, (proj) => {
@@ -181,10 +208,58 @@ export function createAppServer({
               p.noText = detectedBoxes.length === 0;
             }
             if (maskFile) p.maskFile = maskFile;
+            if (regionsFile) p.regionsFile = regionsFile;
           }
         });
         const updatedPage = savedProj.pages.find((item) => item.id === body.pageId);
-        return sendJson(res, 200, { ...detected, boxes: updatedPage?.boxes || detectedBoxes, preserved, page: updatedPage });
+        return sendJson(res, 200, { ...detected, boxes: updatedPage?.boxes || detectedBoxes, segmentation, preserved, page: updatedPage });
+      }
+
+      // 2.1 气泡区域（region）分割：把矩形框升级为「形状 + 文字块 + 框内外分类」
+      if (method === 'POST' && path === '/api/worker/segment') {
+        const body = await readJsonBody(req);
+        const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
+        const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
+        const project = await store.getProject(body.projectId);
+        const page = project.pages.find((p) => p.id === body.pageId);
+        if (!page) return sendJson(res, 404, { error: '页面不存在' });
+        const boxes = Array.isArray(body.boxes) && body.boxes.length ? body.boxes : (page.boxes || []);
+        if (!boxes.length) return sendJson(res, 400, { error: '本页还没有气泡框，请先切框或手动画框' });
+
+        const imgBuf = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
+        const mime = guessMimeType(page.rawFile);
+        const imageBase64 = `data:${mime};base64,${imgBuf.toString('base64')}`;
+        let maskBase64 = '';
+        if (page.maskFile) {
+          try {
+            const maskBuf = await store.readProjectFile(body.projectId, 'mask', page.maskFile);
+            maskBase64 = `data:image/png;base64,${maskBuf.toString('base64')}`;
+          } catch {
+            maskBase64 = '';
+          }
+        }
+
+        const seg = await segmentWithWorker({ workerUrl, workerToken, imageBase64, maskBase64, boxes });
+        let regionsFile = page.regionsFile || null;
+        if (seg.labelMapDataUrl) {
+          const saved = await store.saveLayerPng(body.projectId, page.id, 'regions', seg.labelMapDataUrl);
+          regionsFile = saved.regionsFile;
+        }
+        const merged = applyRegionsToBoxes(boxes, seg.regions || []);
+        const savedProj = await store.updateProject(body.projectId, (proj) => {
+          const p = proj.pages.find((item) => item.id === body.pageId);
+          if (p) {
+            p.boxes = merged.boxes;
+            if (regionsFile) p.regionsFile = regionsFile;
+          }
+        });
+        const updatedPage = savedProj.pages.find((item) => item.id === body.pageId);
+        return sendJson(res, 200, {
+          ...seg,
+          boxes: updatedPage?.boxes || merged.boxes,
+          splits: merged.splits,
+          page: updatedPage,
+        });
       }
 
       if (method === 'POST' && path === '/api/worker/inpaint') {

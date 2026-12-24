@@ -168,6 +168,7 @@ export class ProjectStore {
         autoInpaintFile: null,
         paintFile: null,
         maskFile: null,
+        regionsFile: null,
         width: Number(width) || 0,
         height: Number(height) || 0,
         ocrRawText: '',
@@ -196,6 +197,7 @@ export class ProjectStore {
         [page.autoInpaintFile, 'auto'],
         [page.paintFile, 'paint'],
         [page.maskFile, 'mask'],
+        [page.regionsFile, 'regions'],
       ]) {
         if (!file) continue;
         try {
@@ -230,6 +232,7 @@ export class ProjectStore {
       paint: { folder: 'paint', field: 'paintFile', suffix: 'paint' },
       auto: { folder: 'auto', field: 'autoInpaintFile', suffix: 'auto' },
       mask: { folder: 'mask', field: 'maskFile', suffix: 'mask' },
+      regions: { folder: 'regions', field: 'regionsFile', suffix: 'regions' },
     };
     const cfg = mapping[layerType];
     if (!cfg) throw new Error(`不支持的图层类型: ${layerType}`);
@@ -276,6 +279,7 @@ export class ProjectStore {
         { file: page.autoInpaintFile, folder: 'auto' },
         { file: page.paintFile, folder: 'paint' },
         { file: page.maskFile, folder: 'mask' },
+        { file: page.regionsFile, folder: 'regions' },
       ];
       const archived = [];
       for (const { file, folder } of layers) {
@@ -302,6 +306,7 @@ export class ProjectStore {
           auto: page.autoInpaintFile || null,
           paint: page.paintFile || null,
           mask: page.maskFile || null,
+          regions: page.regionsFile || null,
         },
       };
       const archive = [snapshot, ...(page.archive || [])].slice(0, 5);
@@ -315,6 +320,7 @@ export class ProjectStore {
       page.autoInpaintFile = null;
       page.paintFile = null;
       page.maskFile = null;
+      page.regionsFile = null;
       await this._writeProjectUnlocked(project);
       return { page, archived, snapshot: snapshot.id };
     });
@@ -326,7 +332,7 @@ export class ProjectStore {
   async _restoreLayerFile(projectId, pageId, layerType, fileName) {
     if (!fileName) return null;
     const dir = this.projectDir(projectId);
-    const folder = layerType === 'auto' ? 'auto' : layerType === 'paint' ? 'paint' : 'mask';
+    const folder = layerType === 'auto' || layerType === 'paint' || layerType === 'mask' ? layerType : 'regions';
     const target = join(dir, folder, fileName);
     try {
       await stat(target);
@@ -371,6 +377,7 @@ export class ProjectStore {
       const auto = await this._restoreLayerFile(projectId, pageId, 'auto', snap.layers?.auto);
       const paint = await this._restoreLayerFile(projectId, pageId, 'paint', snap.layers?.paint);
       const mask = await this._restoreLayerFile(projectId, pageId, 'mask', snap.layers?.mask);
+      const regions = await this._restoreLayerFile(projectId, pageId, 'regions', snap.layers?.regions);
 
       page.boxes = Array.isArray(snap.boxes) ? snap.boxes : [];
       page.boxes.forEach((b, i) => { b.order = i + 1; });
@@ -381,8 +388,9 @@ export class ProjectStore {
       page.autoInpaintFile = auto || null;
       page.paintFile = paint || null;
       page.maskFile = mask || null;
+      page.regionsFile = regions || null;
       await this._writeProjectUnlocked(project);
-      return { page, restoredFrom: snap.id, layers: { auto, paint, mask } };
+      return { page, restoredFrom: snap.id, layers: { auto, paint, mask, regions } };
     });
   }
 
