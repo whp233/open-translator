@@ -1,8 +1,10 @@
 export const FONT_FAMILIES = {
-  sans: '"Microsoft YaHei", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif',
-  serif: '"SimSun", "Songti SC", "Noto Serif CJK SC", serif',
-  heavy: '"Microsoft YaHei", "Heiti SC", "PingFang SC", sans-serif',
-  round: '"YouYuan", "STYuanti", "PingFang SC", "Microsoft YaHei", sans-serif',
+  // 优先汉化组字体包（基本字体 7 款：兰亭中黑/大黑、准雅宋/特雅宋、华康圆体 W5/W7/W9）。
+  // 字体装在系统里（Windows 右键安装 / fontconfig）时浏览器可直接命中；缺字体时按顺序回退到系统字体。
+  sans: '"FZLanTingHei-DB-GBK", "微软雅黑", "Microsoft YaHei", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif',
+  serif: '"FZYaSong-M-GBK", "FZYaSong-H-GBK", "SimSun", "Songti SC", "Noto Serif CJK SC", serif',
+  heavy: '"FZLanTingHei-EB-GBK", "FZLanTingHei-DB-GBK", "Microsoft YaHei", "Heiti SC", "PingFang SC", sans-serif',
+  round: '"DFPYuanW7-GB", "DFPYuanW5-GB", "YouYuan", "STYuanti", "PingFang SC", "Microsoft YaHei", sans-serif',
 };
 
 export const PRESETS = {
