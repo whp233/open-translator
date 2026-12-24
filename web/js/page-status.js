@@ -67,6 +67,43 @@ export function pageReviewInfo(page, projectSfxMode = 'translate') {
   };
 }
 
+const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff]/;
+const KANA_RE = /[\u3040-\u30ff]/;
+
+/**
+ * OCR 结果是否「明显不是文字」：
+ *  1) 空串；或去掉括号/标点后只剩 ≤3 个非 CJK 字符（模型遇到太小/模糊裁块时常吐出 "(1)"、"1"）；
+ *  2) 只有 1–3 个汉字、完全不含假名、且框很小（<页面面积 1.2%）—— 多为衣服/手臂线条被误读成「一」「之」。
+ * 只用于剪掉白泡 CV 补检出来的候选框，CTD 框与人工框不受影响。
+ */
+export function isGarbageOcrText(text, box = null) {
+  const t = String(text || '').trim();
+  if (!t) return true;
+  if (!CJK_RE.test(t)) {
+    const core = t.replace(/[\s()（）\[\]{}<>《》「」『』、。.,!?:;…~〜\-_/\\|'"\x60]/g, '');
+    return core.length <= 3;
+  }
+  if (KANA_RE.test(t)) return false;
+  const compact = t.replace(/[\s\n]/g, '');
+  const small = box ? (Number(box.w) || 0) * (Number(box.h) || 0) < 0.012 : false;
+  return small && compact.length <= 3;
+}
+
+/**
+ * 剪掉「白泡 CV 候选框」中没读出文字的框（含被用户改过译文的框一律保留）。
+ * 与 worker 的 _detect_white_bubbles 配套：候选只负责召回，OCR 负责验证。
+ */
+export function pruneInvalidCandidateBoxes(boxes) {
+  const kept = [];
+  const dropped = [];
+  for (const b of boxes || []) {
+    const protectedBox = (b?.translatedText || '').trim() || b?.status === 'proofread' || b?.status === 'question';
+    if (b?.source === 'bubble_cv' && !protectedBox && isGarbageOcrText(b?.originalText, b)) dropped.push(b);
+    else kept.push(b);
+  }
+  return { boxes: kept, dropped };
+}
+
 export function stageStatus(page, projectSfxMode = 'translate') {
   const boxes = page?.boxes || [];
   if (isNoTextPage(page)) {

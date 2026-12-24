@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stageStatus, isNoTextPage, pageReviewInfo, reviewBoxIds } from '../web/js/page-status.js';
+import { stageStatus, isNoTextPage, pageReviewInfo, reviewBoxIds, pruneInvalidCandidateBoxes } from '../web/js/page-status.js';
 
 const STAGES = ['detect', 'ocr', 'inpaint', 'translate'];
 
@@ -103,4 +103,29 @@ test('复核信息：全工程 sfxMode=keep 时拟声框未译不算问题', () 
   const page = { boxes: [{ id: 'a', status: 'pending', originalText: 'ゴ', translatedText: '' }] };
   assert.equal(pageReviewInfo(page, 'keep').total, 0);
   assert.equal(pageReviewInfo(page, 'translate').total, 1);
+});
+
+test('白泡候选剪除：OCR 为空/噪声的 bubble_cv 框被丢弃，CTD 框与已译框保留', () => {
+  const boxes = [
+    { id: 'a', source: 'bubble_cv', originalText: '', translatedText: '' },
+    { id: 'b', source: 'bubble_cv', originalText: '(1)', translatedText: '' },
+    { id: 'c', source: 'bubble_cv', originalText: 'やあ', translatedText: '' },
+    { id: 'd', source: 'ctd', originalText: '', translatedText: '' },
+    { id: 'e', source: 'bubble_cv', originalText: '(1)', translatedText: '改过的译文' },
+  ];
+  const { boxes: kept, dropped } = pruneInvalidCandidateBoxes(boxes);
+  assert.deepEqual(dropped.map((b) => b.id), ['a', 'b']);
+  assert.deepEqual(kept.map((b) => b.id), ['c', 'd', 'e']);
+});
+
+test('白泡候选剪除：小框里只有无假名的 1–3 个汉字也判噪声，大框/含假名保留', () => {
+  const boxes = [
+    { id: 'a', source: 'bubble_cv', originalText: '一', w: 0.08, h: 0.09, translatedText: '' },
+    { id: 'b', source: 'bubble_cv', originalText: '翔太', w: 0.2, h: 0.15, translatedText: '' },
+    { id: 'c', source: 'bubble_cv', originalText: 'なか\n一', w: 0.1, h: 0.14, translatedText: '' },
+    { id: 'd', source: 'bubble_cv', originalText: '変態だあ', w: 0.05, h: 0.1, translatedText: '' },
+  ];
+  const { boxes: kept, dropped } = pruneInvalidCandidateBoxes(boxes);
+  assert.deepEqual(dropped.map((b) => b.id), ['a']);
+  assert.deepEqual(kept.map((b) => b.id), ['b', 'c', 'd']);
 });

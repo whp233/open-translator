@@ -3,7 +3,7 @@ import {
   saveSettingsToStorage, loadTheme, applyTheme, history, cloneBoxes, cloneBox, isSfxKept,
 } from './js/state.js';
 import { api, escapeHtml, loadImage, readFileAsDataUrl } from './js/api.js';
-import { pageReviewInfo, reviewBoxIds } from './js/page-status.js';
+import { pageReviewInfo, reviewBoxIds, pruneInvalidCandidateBoxes } from './js/page-status.js';
 import { hydrateIcons } from './js/icons.js';
 import { PRESETS, autoFitBoxFont, drawTypesetText } from './js/typeset.js';
 import { buildBubbleCollage } from './js/collage.js';
@@ -658,6 +658,15 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
       // 核心修复：务必将服务端识别回填的 boxes 同步回前端内存对象！
       if (Array.isArray(res.page?.boxes)) {
         page.boxes = res.page.boxes;
+      }
+      // 白泡 CV 补检候选：OCR 验证为空/噪声的候选框在这里剪掉（CTD 框与人工框不动）
+      if (!targetBoxIds) {
+        const pruned = pruneInvalidCandidateBoxes(page.boxes);
+        if (pruned.dropped.length) {
+          page.boxes = pruned.boxes;
+          await saveProjectNow({ silent: true });
+          showToast(`已剔除 ${pruned.dropped.length} 个未读出文字的候选框（白泡补检）`, 'info', 4000);
+        }
       }
       page.ocrRawText = res.page?.ocrRawText || '';
       page.ocrCache = res.page?.ocrCache || null;

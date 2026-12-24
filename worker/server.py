@@ -169,6 +169,16 @@ class VisionEngine:
             if sess is not None:
                 boxes, mask = self._detect_ctd_onnx(sess, work_rgb, conf_thresh=conf_thresh)
                 engine = "ctd_onnx"
+                # 白泡 CV 候选与 CTD 取并集：CTD 漏检的低分辨率竖排气泡由 CV 补回，
+                # OCR 阶段会把无文字的候选框剪掉（见 web/js/page-status.js pruneEmptyCandidateBoxes）。
+                if os.environ.get("OT_BUBBLE_CV", "1") != "0":
+                    try:
+                        cv_boxes = self._detect_white_bubbles(work_rgb)
+                    except Exception:
+                        cv_boxes = []
+                    if cv_boxes:
+                        boxes = self._merge_detect_boxes(boxes, cv_boxes)
+                        engine = "ctd_onnx+bubble_cv"
             else:
                 boxes, mask = self._detect_fallback_opencv(work_rgb)
                 engine = "fallback_opencv"
@@ -261,6 +271,116 @@ class VisionEngine:
         if os.environ.get("OT_BOX_REFINE") == "1":
             boxes = self._refine_boxes_with_mask(boxes, full_mask, w, h)
         return boxes, full_mask
+
+
+    # -------------------- 1b. 白气泡 CV 候选（召回兜底） --------------------
+    # CTD 对低分辨率 / 小字号竖排日文召回差（实测 838x1224 测试页只给 3 个框 →
+    # 该页真实气泡 4 个）；这里补一条「近白连通域 + 闭合轮廓 + 内部纯白度」的候选，
+    # 与 CTD 取并集去重。候选只负责召回，是否真有文字交给后续 OCR 过滤：
+    # web/js/page-status.js 的 pruneEmptyCandidateBoxes 会丢弃 OCR 为空的 bubble_cv 框。
+    def _detect_white_bubbles(self, img_rgb: np.ndarray, white_thr: int = 220, min_bright_ratio: float = 0.5):
+        h, w = img_rgb.shape[:2]
+        gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
+        white = (gray >= white_thr).astype(np.uint8) * 255
+        num, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=4)
+        area_page = float(w * h)
+        k = max(5, int(round(min(w, h) * 0.014)))
+        if k % 2 == 0:
+            k += 1
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        rk = max(3, (k // 2) | 1)
+        ring_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (rk, rk))
+        cands = []
+        for i in range(1, num):
+            x, y, bw, bh, area = stats[i]
+            if area < area_page * 0.0025 or area > area_page * 0.13:
+                continue
+            if bw < w * 0.04 or bh < h * 0.025:
+                continue
+            sub = (labels[y:y + bh, x:x + bw] == i).astype(np.uint8) * 255
+            closed = cv2.morphologyEx(sub, cv2.MORPH_CLOSE, kernel, iterations=2)
+            cnts, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if not cnts:
+                continue
+            c = max(cnts, key=cv2.contourArea)
+            filled_area = float(cv2.contourArea(c))
+            if filled_area <= 0:
+                continue
+            fill_ratio = area / filled_area
+            if fill_ratio < 0.62 or fill_ratio > 0.995:
+                continue
+            (_, _), (rw, rh), _ = cv2.minAreaRect(c)
+            if rw < 10 or rh < 10:
+                continue
+            rect_fill = filled_area / float(rw * rh)
+            if rect_fill < 0.62:
+                continue
+            if max(rw, rh) / max(1.0, min(rw, rh)) > 3.6:
+                continue
+            filled_mask = np.zeros((bh, bw), np.uint8)
+            cv2.drawContours(filled_mask, [c], -1, 255, -1)
+            inside = filled_mask > 0
+            roi_gray = gray[y:y + bh, x:x + bw]
+            dark = (roi_gray <= 110) & inside
+            dark_ratio = float(dark.sum()) / max(1, int(inside.sum()))
+            if dark_ratio < 0.025 or dark_ratio > 0.45:
+                continue
+            cw, ch = max(2, bw // 8), max(2, bh // 8)
+            core = roi_gray[ch:bh - ch, cw:bw - cw]
+            if core.size < 100:
+                continue
+            bright_ratio = float((core >= 240).mean())
+            if bright_ratio < min_bright_ratio:
+                continue
+            ring = cv2.dilate(filled_mask, ring_kernel, iterations=1) - filled_mask
+            pad = 6
+            y0, y1 = max(0, y - pad), min(h, y + bh + pad)
+            x0, x1 = max(0, x - pad), min(w, x + bw + pad)
+            rp = np.zeros((y1 - y0, x1 - x0), np.uint8)
+            rp[y - y0:y - y0 + bh, x - x0:x - x0 + bw] = ring
+            g_pad = gray[y0:y1, x0:x1]
+            ring_dark = float(((g_pad < 150) & (rp > 0)).sum()) / max(1, int((rp > 0).sum()))
+            if ring_dark < 0.12:
+                continue
+            hull_area = float(cv2.contourArea(cv2.convexHull(c)))
+            solidity = filled_area / hull_area if hull_area > 0 else 0.0
+            if solidity < 0.70:
+                continue
+            bx, by, bbw, bbh = cv2.boundingRect(c)
+            cands.append({
+                "x": round(float(x + bx) / w, 4),
+                "y": round(float(y + by) / h, 4),
+                "w": round(float(bbw) / w, 4),
+                "h": round(float(bbh) / h, 4),
+                "confidence": round(float(min(0.95, 0.45 + 0.5 * solidity * bright_ratio)), 3),
+                "source": "bubble_cv",
+                "_area": int(area),
+            })
+        cands.sort(key=lambda b: b["_area"], reverse=True)
+        for b in cands:
+            b.pop("_area", None)
+        return cands
+
+    @staticmethod
+    def _merge_detect_boxes(ctd_boxes, cv_boxes):
+        """CTD 框 + 白泡 CV 框取并集：被 CV 气泡框包含的 CTD 框让位，IoU 高者去重。"""
+        def inter(a, b):
+            x1 = max(a["x"], b["x"]); y1 = max(a["y"], b["y"])
+            x2 = min(a["x"] + a["w"], b["x"] + b["w"]); y2 = min(a["y"] + a["h"], b["y"] + b["h"])
+            return max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        def area(b):
+            return max(1e-9, b["w"] * b["h"])
+        merged = [dict(b) for b in (cv_boxes or [])]
+        for b in (ctd_boxes or []):
+            keep = True
+            for m in merged:
+                ia = inter(b, m)
+                if ia / area(b) > 0.6 or ia / (area(b) + area(m) - ia) > 0.3:
+                    keep = False
+                    break
+            if keep:
+                merged.append(dict(b, source=b.get("source", "ctd")))
+        return merged
 
     def _refine_boxes_with_mask(self, boxes, mask, w, h):
         refined = []
@@ -726,6 +846,7 @@ def sort_manga_boxes(boxes, img_w, img_h):
             "w": b["w"],
             "h": b["h"],
             "confidence": b.get("confidence", 1.0),
+            "source": b.get("source", "ctd"),
             "originalText": "",
             "translatedText": "",
             "note": "",
