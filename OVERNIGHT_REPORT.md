@@ -1,0 +1,78 @@
+# 夜间执行简报（远程遥看 v4 补丁接入 + 手机 APK 出包）
+
+- 执行时间：2026-12-25 23:40 → 2026-12-26 00:50
+- 仓库：`whp233/open-translator`（分支 `main`）
+- 起点提交：`587316e`（feat(patch-v3): 可复现的 v1/v3 判据对比脚本与补丁 v3 评审记录）
+- 结束提交：见文末「提交清单」
+
+---
+
+## 1. 已同步文件与提交清单
+
+| 提交 | 内容 |
+|---|---|
+| `c46ded1` | feat(ops+ui): 接入启动遥看/监控控制台与 FilmRol 主题覆盖层 |
+| `33d050a` | ci(phone): 增加手机节点 Debug APK 出包工作流 |
+| `c9ad8cc` | docs(ops): 补丁 v4 接入评审记录 |
+| （本文件） | docs: 夜间执行简报 |
+
+同步进来的补丁文件：
+
+- `src/remote-ops.js`（零依赖状态机 + SSE + `/api/ops/*` 路由）
+- `web/remote-ops.html`（遥看控制台：启动四格 / 任务跟踪 / 实时日志）
+- `web/styles-filmrol-patch.css`（FilmRol 主题覆盖层，**按本仓库真实变量名重映射后**收录）
+- `web/tokens.filmrol.json`（FilmRol 色板）
+- `scripts/test-remote-ops.mjs`（补丁自带冒烟脚本）
+
+本仓库补的文件：
+
+- `test/remote-ops.test.js`（10 条单测，纳入 `npm test`）
+- `.github/workflows/build-phone-apk.yml`（手机 Debug APK 出包）
+- `docs/PATCH_REVIEW_V4_2026-12-26.md`（接入评审记录）
+- `OVERNIGHT_REPORT.md`（本文件）
+
+接线改动（最小改动，未动既有 DOM ID）：
+
+- `src/server.js`：挂 `/api/ops/*`（旁路）；`/api/worker/detect`、`/api/ocr`、`/api/translate`、`/api/worker/inpaint` 成功后上报阶段与耗时，**全部兜底**——遥看失败绝不影响业务请求
+- `web/index.html`：引入主题覆盖层；顶栏新增「遥看」入口（新标签页）
+- `web/classic.html`：未改动
+
+## 2. 测试与前端自检
+
+| 检查 | 结果 |
+|---|---|
+| `node scripts/test-remote-ops.mjs` | ✅ ALL REMOTE-OPS TESTS PASSED |
+| `npm test` | ✅ 146/146 通过（接入前 136/136，新增 10 条） |
+| `node scripts/ui-smoke.mjs` | ⚠️ 25 项检查、6 项失败；**改动前基线同为 6 项失败**（依赖特定工程状态与运行中的视觉节点），本次无回归 |
+| 浏览器实测 | ✅ Studio 明/暗 + 遥看控制台无 JS / 控制台报错；遥看页 LIVE SSE 连上，载入真实工程 7 页 |
+
+## 3. 手机节点 APK
+
+✅ **构建成功**（GitHub Actions，Debug 包）
+
+| 项 | 值 |
+|---|---|
+| 工作流 | `.github/workflows/build-phone-apk.yml`（workflow_dispatch / push main） |
+| 运行 | [51816280783](https://github.com/whp233/open-translator/actions/runs/51816280783)（另一次 push 触发 51816275406，同样 success） |
+| 源码来源 | 归档分支 `feat/phone-app-v1` 的 `mobile-node/`（main 不放安卓工程） |
+| 产物 | Artifact `ot-node-debug-apk` → `app-debug.apk`，45,616,316 字节 |
+| SHA256 | `3714c1198ca7c107cd3c4abdd26353404edcd2d52e9f59a6bf9f20b07279d0ec` |
+
+红线复核（对**构建出的 APK** 做的核查，不是只看源码）：
+
+- `classes3.dex` 中服务端点只有 `/health`、`/detect`、`/inpaint` 三个；
+- 四个 dex 全量扫描 `deepseek` / `sk-…` 关键词命中 **0**（手机端不碰 Key）；
+- 仅 `arm64-v8a` 架构，携带 `libonnxruntime`（本地推理）。
+
+## 4. 跳过 / 未做（不掩盖）
+
+1. **没有调度层 / 没有自动流水线执行器**。v4 的「启动任务」只建立跟踪任务，真正的处理仍由主工作台触发；控制台里已如实标注。仓库「明确不做」里列着调度层，本轮没有借遥看名义引入。
+2. **没有把 v3 的三个模块接进生产路径**，`docs/PATCH_REVIEW_V3_2026-12-25.md` 的隔离结论保持不变。
+3. **遥看接口无鉴权**，与仓库其余 `/api/*` 一致（服务只绑 127.0.0.1:3210）。若将来开局域网访问，需要另加令牌。
+4. **APK 未在真机安装验证**：只做了构建与包内静态核查（端点、密钥、架构），未做真机扫码配对、模型同步与推理实测。
+5. **Release 签名未配置**：固定签名 keystore 仍只由 CI 环境变量注入，本次出的是 Debug 包（默认 debug 签名）。
+6. **本机无 JDK / Android SDK**，APK 全部由 CI 出包；本地无法复现构建。
+
+## 5. 唯一需要人工动作的一项
+
+把 CI 的 Debug APK（SHA256 `3714c119…79d0ec`）装到手机上做一次真机验证：扫码配对 → 电脑自动同步 CTD/LaMa → 手机跑 `/health`、`/detect`、`/inpaint`。这一步需要实体设备，夜间无法完成。
