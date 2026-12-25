@@ -18,6 +18,9 @@ name: build-phone-apk
 #   KEY_STORE_PASSWORD     keystore 口令
 #   KEY_ALIAS             密钥别名
 #   KEY_PASSWORD          密钥口令
+#
+# 注意：secrets 不能直接用在 step 的 if 里（GitHub 会判定工作流文件非法），
+# 所以密钥统一提到 job 级 env，步骤用 env. 上下文判断。
 
 on:
   workflow_dispatch:
@@ -29,6 +32,12 @@ on:
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
+    env:
+      # 固定调试签名（可选）：没配就为空，走 AGP 自动生成的临时调试签名
+      OT_DEBUG_KEYSTORE_B64: ${{ secrets.OT_DEBUG_KEYSTORE_B64 }}
+      KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - name: Checkout phone node sources (archive branch)
         uses: actions/checkout@v4
@@ -55,15 +64,14 @@ jobs:
           test -d "$ANDROID_HOME/platforms/android-36"
           test -d "$ANDROID_HOME/build-tools/36.0.0"
 
-      # 固定调试签名（可选）：Secrets 里配了四个变量才启用，否则沿用自动生成的调试签名。
+      # 固定调试签名（可选）：Secrets 里配了才启用；路径通过 GITHUB_ENV 传给后续步骤。
       - name: Restore fixed debug keystore (optional)
-        if: ${{ secrets.OT_DEBUG_KEYSTORE_B64 != '' }}
-        env:
-          KEYSTORE_B64: ${{ secrets.OT_DEBUG_KEYSTORE_B64 }}
+        if: env.OT_DEBUG_KEYSTORE_B64 != ''
         run: |
           set -e
           mkdir -p "$RUNNER_TEMP/keystore"
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keystore/debug.keystore"
+          echo "$OT_DEBUG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keystore/debug.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/keystore/debug.keystore" >> "$GITHUB_ENV"
           ls -la "$RUNNER_TEMP/keystore"
 
       - name: Build debug APK
@@ -72,12 +80,6 @@ jobs:
           # runner 镜像 /home/runner/.config 不可写，AGP 无法在默认位置生成 debug keystore；
           # 重定向 android 用户目录到可写的 runner.temp。
           ANDROID_USER_HOME: ${{ runner.temp }}/android-user-home
-          # 固定签名（可选）：分支 build.gradle.kts 读这四个变量；
-          # 未配置时自动生成一次性调试签名。
-          ANDROID_KEYSTORE_PATH: ${{ secrets.OT_DEBUG_KEYSTORE_B64 != '' && format('{0}/keystore/debug.keystore', runner.temp) || '' }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           mkdir -p "$ANDROID_USER_HOME"
           chmod +x gradlew
