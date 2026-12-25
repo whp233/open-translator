@@ -9,6 +9,15 @@ name: build-phone-apk
 #
 # 红线（见 docs/PHONE_NODE_DESIGN.md）：手机端只保留 /health、/detect、/inpaint
 # 三个无状态端点，保留扫码配对 + 模型自动同步，不把前端/工程存储/DeepSeek Key 搬上手机。
+#
+# 签名：默认用 AGP 自动生成的调试签名——每次构建都是新密钥，
+# 所以新包**盖不上**旧包（adb install -r 会报 INSTALL_FAILED_UPDATE_INCOMPATIBLE），
+# 必须先卸载。若要支持覆盖安装，在仓库 Secrets 里配置下面四个变量，
+# 工作流会用固定 keystore 出包（分支里的 build.gradle.kts 已支持这套环境变量）：
+#   OT_DEBUG_KEYSTORE_B64  keystore 的 base64（keystore -genkeypair 生成后 base64 -w0）
+#   KEY_STORE_PASSWORD     keystore 口令
+#   KEY_ALIAS             密钥别名
+#   KEY_PASSWORD          密钥口令
 
 on:
   workflow_dispatch:
@@ -46,12 +55,29 @@ jobs:
           test -d "$ANDROID_HOME/platforms/android-36"
           test -d "$ANDROID_HOME/build-tools/36.0.0"
 
+      # 固定调试签名（可选）：Secrets 里配了四个变量才启用，否则沿用自动生成的调试签名。
+      - name: Restore fixed debug keystore (optional)
+        if: ${{ secrets.OT_DEBUG_KEYSTORE_B64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.OT_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/keystore"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keystore/debug.keystore"
+          ls -la "$RUNNER_TEMP/keystore"
+
       - name: Build debug APK
         working-directory: phone-src/mobile-node
         env:
           # runner 镜像 /home/runner/.config 不可写，AGP 无法在默认位置生成 debug keystore；
           # 重定向 android 用户目录到可写的 runner.temp。
           ANDROID_USER_HOME: ${{ runner.temp }}/android-user-home
+          # 固定签名（可选）：分支 build.gradle.kts 读这四个变量；
+          # 未配置时自动生成一次性调试签名。
+          ANDROID_KEYSTORE_PATH: ${{ secrets.OT_DEBUG_KEYSTORE_B64 != '' && format('{0}/keystore/debug.keystore', runner.temp) || '' }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           mkdir -p "$ANDROID_USER_HOME"
           chmod +x gradlew
