@@ -1,0 +1,42 @@
+{
+  "name": "翻校测试稿 7 页（漫画翻译 benchmark）",
+  "source": "/workspace/_extract/测试文件/01-07页（需要翻译的）/（原始压缩包：翻校测试.rar / 测试题（做之前请先阅读嵌字前必读文档）.zip）",
+  "note": "素材版权属于原始翻校组，未纳入 git；本目录为本地快照，可用 sha256 校验一致性。",
+  "pages": [
+    {
+      "file": "01.jpg",
+      "sha256": "65d12ad3bf1db5544927dab2bba3904ebfec70f67d44f4aba3142c937f8fa4de"
+    },
+    {
+      "file": "02.jpg",
+      "sha256": "be32bcbf6137b2fbdde8a607a8f75f4c290afac68ff7eb7025018a142fc97f10"
+    },
+    {
+      "file": "03.jpg",
+      "sha256": "649f9d7cddce9436faa27768aefe115dbe711dc8da4dc4359465fb16b389c01a"
+    },
+    {
+      "file": "04.jpg",
+      "sha256": "c806fb0571d731eae07df8b390ad707b1fc51b78d768b056ab9a126900dfb988"
+    },
+    {
+      "file": "05.jpg",
+      "sha256": "f1f14136be17c031d7a7fc0d791664e33d1ceab037d4032da4ecca285b25ed50"
+    },
+    {
+      "file": "06.jpg",
+      "sha256": "e113be05e9a911fa3684c8c231b8a2534d34295b29fae74f0fa7f58a840b9745"
+    },
+    {
+      "file": "07.jpg",
+      "sha256": "0e7f296f792290485051410fe1eab7e4b86f77d9190fce237dcea473555041d0"
+    }
+  ],
+  "runner": "scripts/bench-manga.mjs",
+  "renderer": "scripts/bench-render.mjs",
+  "gates": "scripts/quality-report.mjs",
+  "requirements": {
+    "gateway": "PORT=3210 node src/server.js（注入 DEEPSEEK_API_KEY）",
+    "visionNode": "OT_MODELS_DIR=/workspace/models/models-pkg/models OT_LOW_MEM=0 python3 worker/server.py"
+  }
+}

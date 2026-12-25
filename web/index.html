@@ -160,6 +160,9 @@
           <button class="tool-btn" data-tool="eraser" title="橡皮擦 (E)：擦除精修层或 AI 修补层">
             <span class="t-ico" data-icon="eraser"></span><span class="t-label">橡皮</span>
           </button>
+          <button class="tool-btn" data-tool="region-undo" title="智能框选撤回 (U)：框选区域，只撤回区域内气泡对象的翻译 / 修图 / 排版，保留其余内容">
+            <span class="t-ico" data-icon="regionUndo"></span><span class="t-label">框选撤回</span>
+          </button>
           <span class="dock-sep" aria-hidden="true"></span>
           <button id="undoBtn" class="tool-btn icon-only" title="撤销 (Ctrl+Z)" disabled>
             <span class="t-ico" data-icon="undo"></span>
@@ -198,6 +201,7 @@
         <div class="context-bar">
           <div class="opts">
             <span class="opt hint-opt" id="selectHintText" data-for="select">拖动气泡框或 8 个控制点 · 双击气泡聚焦译文 · 空格 + 拖动平移</span>
+            <span class="opt hint-opt" data-for="region-undo" hidden>智能框选撤回：拖框选中区域，只还原区域内气泡对象的翻译 / 修图 / 排版，区域外成果保持不变</span>
             <div class="opt quick-actions" data-for="select" id="selectQuickActions" hidden>
               <button id="selOcrBtn" class="btn small ghost" data-icon="scan" title="仅重识当前选中气泡">重识此框</button>
               <button id="selInpaintBtn" class="btn small ghost" data-icon="wand" title="仅对当前选中气泡执行局部修图">修补此框</button>
@@ -485,6 +489,12 @@
         <label class="field">修图节点独立地址 <small>可选，留空则同主节点</small>
           <input id="inpaintWorkerUrlInput" type="text" placeholder="留空则使用主节点地址" />
         </label>
+        <label class="field">自动修复模式
+          <select id="inpaintModeSelect">
+            <option value="full">全自动修复（完整流程：字形掩码 + LaMa 模型修补 + 残字自检，质量优先）</option>
+            <option value="fast">快速（白泡浏览器直填，仅复杂框走节点）</option>
+          </select>
+        </label>
         <div class="dlg-row">
           <button id="presetLocalWorkerBtn" class="btn" type="button">填入本机 / USB 地址</button>
           <button id="testWorkerBtn" class="btn" type="button">测试连接并测速</button>
@@ -593,6 +603,7 @@
       <div class="shortcut-grid">
         <kbd>V / H / R</kbd><span>选择框 / 抓手平移 / 手动画框</span>
         <kbd>B / S / E</kbd><span>笔刷 / 仿制图章 / 橡皮擦</span>
+        <kbd>U</kbd><span>智能框选撤回：框选区域只撤回区域内气泡对象的汉化成果</span>
         <kbd>Alt + 点击</kbd><span>图章设取样点 · 笔刷吸取画布颜色</span>
         <kbd>空格 + 拖动</kbd><span>任意工具下临时抓手平移画布</span>
         <kbd>\</kbd><span>原图对比（对比修图 / 嵌字前后）</span>

@@ -95,7 +95,11 @@ projects/                本地工程数据（不入库）
 - [docs/M0_METRICS.md](docs/M0_METRICS.md) — 五指标口径、样张协议、复现命令
 - [docs/OCR_PIPELINE.md](docs/OCR_PIPELINE.md) — OCR 批量拼版、计费口径、准确率保护与验证状态
 - [docs/TYPESETTING.md](docs/TYPESETTING.md) — 自动排版与断行引擎（禁则/词边界/标点优先/均衡/标点挤压）与竖排标点规则、实心·空心·混排字形风格
-- [docs/UNDO_HISTORY.md](docs/UNDO_HISTORY.md) — 单框撤回、按页隔离的历史、撤回后的 OCR/译文复用与页面存档
+- [docs/UNDO_HISTORY.md](docs/UNDO_HISTORY.md) — 单框撤回、智能框选撤回、按页隔离的历史、撤回后的 OCR/译文复用与页面存档
+- [docs/INPAINT_V2_2026-12-25.md](docs/INPAINT_V2_2026-12-25.md) — 修图 v2（复杂背景白块/残字修复）、24 样本模型评测与质量优先策略、全自动修复完整流程
+- [docs/TESTPAGE_BENCHMARK_2026-12-24.md](docs/TESTPAGE_BENCHMARK_2026-12-24.md) — 7 页测试稿翻译/嵌字实测基准（逐页指标、质量门、渲染成品）
+- [benchmark/README.md](benchmark/README.md) — 可复跑基准资产（页面快照 + manifest + 跑分/渲染/残字度量脚本）
+- [docs/PATCH_REVIEW_2026-12-25.md](docs/PATCH_REVIEW_2026-12-25.md) — 外部补丁 v2（white-bubble / typeset-rules / marquee-undo）逐模块审核与采纳结论
 - [docs/UI_REDESIGN.md](docs/UI_REDESIGN.md) — 前端重构与 Studio / 经典两套主题的信息架构说明
 - [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md) — 产品与引擎原则
 - [docs/PHONE_COMPUTE_NODE.md](docs/PHONE_COMPUTE_NODE.md) — 手机 / 局域网视觉节点部署（过渡期）
@@ -105,7 +109,7 @@ projects/                本地工程数据（不入库）
 
 - 真实 DeepSeek 链路的 M0 基线尚未跑（沙箱无 Key）；当前回填/覆盖率数字来自夹具。
 - OCR 已用真实 Key 在合成样张与真实本子 8 页上实测：合成样张拼版最快 1 次/页；真实本子上批量拼版段落不稳、与单框相似度 0.41–1.00，已降级为实验开关（默认逐块识别）；视觉节点 `_split_crop` 已改为只列拆（停用会把竖排拆碎的行拆，29 框→44 块），8 页真实本子 OCR 调用 78→53 次（约 −32%）、空框 2；单框复读/截断输出判空并走 text/rich 兜底。真实页面无人工标注基准，列拆与整框只能互比。详见 `docs/OCR_PIPELINE.md`。
-- 白泡 CV 阈值只在 3 张合成样张上校准过，真实漫画页需复标；纹理框仍依赖视觉节点 / 后续 MI-GAN。
+- 白泡 CV 阈值只在 3 张合成样张上校准过，真实漫画页需复标；纹理 / 复杂背景框由视觉节点 LaMa 修补（24 样本评测中 MI-GAN 低于 Telea，已不接入）；修图基准见 `docs/INPAINT_V2_2026-12-25.md`。
 - M2 复核体验已落地（待复核队列 / 键盘判定 / 接受本页），但验收目标「单页人工 ≤30 秒」尚未做真实计时测量。
 - 手机算力接入按 ADR-16：电脑侧扫码配对 / 模型分发 / 自动配置已落地并沙盒验证（假手机节点）；安卓 App 尚未移植构建、真机未实测；调度层、多节点/故障转移/自适应选路、手机全栈仍不进入 main。
 - 缺字检测目前只能识别 U+FFFD / 私用区字符；浏览器逐字字形对比待补。

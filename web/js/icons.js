@@ -33,6 +33,7 @@ const ICONS = {
   close: S('<path d="M6 6l12 12M18 6 6 18"/>'),
   translate: S('<path d="M4 5h8M8 3v2M5 9c1.5 3 4 5 7 6M11 5c-.5 3-2 6-5 8"/><path d="M13 20l4-10 4 10M14.5 16.5h5"/>'),
   wand: S('<path d="M15 4V2M15 22v-2M8 9l-2-2M22 15h-2M4 15H2M8 21l-2 2M22 9l-2 2"/><path d="m14 10 8 8-2 2-8-8z"/><path d="M6 6l12 12"/>'),
+  regionUndo: S('<rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="4 2.5"/><path d="M9 14.5 6 11.5l3-3"/><path d="M6 11.5h7a3.5 3.5 0 0 1 0 7h-3"/>'),
 };
 
 export function hydrateIcons() {

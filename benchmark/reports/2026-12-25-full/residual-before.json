@@ -1,0 +1,81 @@
+{
+  "project": "proj_my109ji1_83376a",
+  "pages": [
+    {
+      "inkPixels": 7619,
+      "residualRate": 0.39913,
+      "repairCoverage": 0.60087,
+      "inBoxInkPixels": 4582,
+      "inBoxResidualRate": 0.00087,
+      "inBoxRepairCoverage": 0.99913,
+      "inBoxResidualPixels": 4,
+      "file": "01.jpg"
+    },
+    {
+      "inkPixels": 42313,
+      "residualRate": 0.14187,
+      "repairCoverage": 0.85813,
+      "inBoxInkPixels": 38784,
+      "inBoxResidualRate": 0.06379,
+      "inBoxRepairCoverage": 0.93621,
+      "inBoxResidualPixels": 2474,
+      "file": "02.jpg"
+    },
+    {
+      "inkPixels": 34024,
+      "residualRate": 0.35622,
+      "repairCoverage": 0.64378,
+      "inBoxInkPixels": 23196,
+      "inBoxResidualRate": 0.0557,
+      "inBoxRepairCoverage": 0.9443,
+      "inBoxResidualPixels": 1292,
+      "file": "03.jpg"
+    },
+    {
+      "inkPixels": 51037,
+      "residualRate": 0.04871,
+      "repairCoverage": 0.95129,
+      "inBoxInkPixels": 50191,
+      "inBoxResidualRate": 0.03268,
+      "inBoxRepairCoverage": 0.96732,
+      "inBoxResidualPixels": 1640,
+      "file": "04.jpg"
+    },
+    {
+      "inkPixels": 44845,
+      "residualRate": 0.09475,
+      "repairCoverage": 0.90525,
+      "inBoxInkPixels": 44118,
+      "inBoxResidualRate": 0.07983,
+      "inBoxRepairCoverage": 0.92017,
+      "inBoxResidualPixels": 3522,
+      "file": "05.jpg"
+    },
+    {
+      "inkPixels": 39672,
+      "residualRate": 0.02833,
+      "repairCoverage": 0.97167,
+      "inBoxInkPixels": 39149,
+      "inBoxResidualRate": 0.01535,
+      "inBoxRepairCoverage": 0.98465,
+      "inBoxResidualPixels": 601,
+      "file": "06.jpg"
+    },
+    {
+      "inkPixels": 57570,
+      "residualRate": 0.184,
+      "repairCoverage": 0.816,
+      "inBoxInkPixels": 49725,
+      "inBoxResidualRate": 0.11097,
+      "inBoxRepairCoverage": 0.88903,
+      "inBoxResidualPixels": 5518,
+      "file": "07.jpg"
+    }
+  ],
+  "overall": {
+    "residualRate": 0.14298,
+    "repairCoverage": 0.85702,
+    "inBoxResidualRate": 0.06027,
+    "inBoxRepairCoverage": 0.93973
+  }
+}

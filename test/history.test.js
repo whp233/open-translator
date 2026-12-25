@@ -72,3 +72,26 @@ test('单框撤回：框级记录整条出栈，可被重做', () => {
   assert.equal(h.canUndo(), false, '框级记录被撤回后应出栈');
   assert.equal(h.canRedo(), true, '应进入重做栈');
 });
+test('复合历史（pushBatch）：撤销/重做按逆序与正序整批应用', () => {
+  const h = new HistoryManager(10);
+  h.setPage('p1');
+  const calls = [];
+  h.pushBatch([
+    { type: 'layer', layer: 'auto', label: 'A' },
+    { type: 'layer', layer: 'paint', label: 'B' },
+    { type: 'boxes', before: [], after: [], label: 'C' },
+  ], '框选撤回');
+  assert.equal(h.canUndo(), true);
+  h.undo((entry, dir) => {
+    for (const child of [...entry.entries].reverse()) calls.push(`${dir}:${child.label}`);
+  });
+  assert.deepEqual(calls, ['undo:C', 'undo:B', 'undo:A']);
+  assert.equal(h.canUndo(), false);
+  assert.equal(h.canRedo(), true);
+  calls.length = 0;
+  h.redo((entry, dir) => {
+    for (const child of entry.entries) calls.push(`${dir}:${child.label}`);
+  });
+  assert.deepEqual(calls, ['redo:A', 'redo:B', 'redo:C']);
+  assert.equal(h.canRedo(), false);
+});

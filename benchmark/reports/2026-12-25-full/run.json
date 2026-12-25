@@ -1,0 +1,181 @@
+{
+  "startedAt": "2026-12-25T02:29:00.328Z",
+  "base": "http://127.0.0.1:3210",
+  "projectId": "proj_my2bljoc_66d186",
+  "projectName": "翻校benchmark-2026-12-25",
+  "pagesDir": "/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/optr/benchmark/pages",
+  "pages": [
+    {
+      "file": "01.jpg",
+      "skipped": true,
+      "status": "已加载 01.jpg (838×1224)",
+      "seconds": 10.4,
+      "inpaint": {
+        "solidFilled": 2,
+        "lamaInpainted": 1,
+        "modelInpainted": 1,
+        "fallbackInpainted": 0,
+        "modelName": "lama-512",
+        "shapeClipped": 3,
+        "maskCompleted": 77,
+        "residualRepaired": 0,
+        "heavyInkFlat": 0,
+        "elapsedMs": 10173
+      }
+    },
+    {
+      "file": "02.jpg",
+      "skipped": true,
+      "status": "已加载 02.jpg (838×1224)",
+      "seconds": 20.7,
+      "inpaint": {
+        "solidFilled": 7,
+        "lamaInpainted": 2,
+        "modelInpainted": 2,
+        "fallbackInpainted": 0,
+        "modelName": "lama-512",
+        "shapeClipped": 8,
+        "maskCompleted": 336,
+        "residualRepaired": 1,
+        "heavyInkFlat": 0,
+        "elapsedMs": 20431
+      }
+    },
+    {
+      "file": "03.jpg",
+      "skipped": true,
+      "status": "已加载 03.jpg (838×1224)",
+      "seconds": 20.6,
+      "inpaint": {
+        "solidFilled": 4,
+        "lamaInpainted": 2,
+        "modelInpainted": 2,
+        "fallbackInpainted": 0,
+        "modelName": "lama-512",
+        "shapeClipped": 4,
+        "maskCompleted": 189,
+        "residualRepaired": 0,
+        "heavyInkFlat": 0,
+        "elapsedMs": 20372
+      }
+    },
+    {
+      "file": "04.jpg",
+      "skipped": true,
+      "status": "已加载 04.jpg (838×1224)",
+      "seconds": 61.7,
+      "inpaint": {
+        "solidFilled": 8,
+        "lamaInpainted": 6,
+        "modelInpainted": 6,
+        "fallbackInpainted": 0,
+        "modelName": "lama-512",
+        "shapeClipped": 11,
+        "maskCompleted": 710,
+        "residualRepaired": 1,
+        "heavyInkFlat": 0,
+        "elapsedMs": 61325
+      }
+    },
+    {
+      "file": "05.jpg",
+      "skipped": true,
+      "status": "已加载 05.jpg (838×1224)",
+      "seconds": 30.9,
+      "inpaint": {
+        "solidFilled": 8,
+        "lamaInpainted": 3,
+        "modelInpainted": 3,
+        "fallbackInpainted": 0,
+        "modelName": "lama-512",
+        "shapeClipped": 9,
+        "maskCompleted": 412,
+        "residualRepaired": 4,
+        "heavyInkFlat": 1,
+        "elapsedMs": 30602
+      }
+    },
+    {
+      "file": "06.jpg",
+      "skipped": true,
+      "status": "已加载 06.jpg (838×1224)",
+      "seconds": 30.7,
+      "inpaint": {
+        "solidFilled": 7,
+        "lamaInpainted": 3,
+        "modelInpainted": 3,
+        "fallbackInpainted": 0,
+        "modelName": "lama-512",
+        "shapeClipped": 10,
+        "maskCompleted": 526,
+        "residualRepaired": 3,
+        "heavyInkFlat": 0,
+        "elapsedMs": 30473
+      }
+    },
+    {
+      "file": "07.jpg",
+      "skipped": true,
+      "status": "已加载 07.jpg (838×1224)",
+      "seconds": 71.1,
+      "inpaint": {
+        "solidFilled": 8,
+        "lamaInpainted": 7,
+        "modelInpainted": 7,
+        "fallbackInpainted": 0,
+        "modelName": "lama-512",
+        "shapeClipped": 14,
+        "maskCompleted": 369,
+        "residualRepaired": 1,
+        "heavyInkFlat": 1,
+        "elapsedMs": 70838
+      }
+    }
+  ],
+  "browserErrors": [],
+  "projectPages": [
+    {
+      "file": "01.jpg",
+      "boxes": 3,
+      "translated": 3,
+      "autoInpaint": true
+    },
+    {
+      "file": "02.jpg",
+      "boxes": 9,
+      "translated": 9,
+      "autoInpaint": true
+    },
+    {
+      "file": "03.jpg",
+      "boxes": 6,
+      "translated": 6,
+      "autoInpaint": true
+    },
+    {
+      "file": "04.jpg",
+      "boxes": 14,
+      "translated": 14,
+      "autoInpaint": true
+    },
+    {
+      "file": "05.jpg",
+      "boxes": 11,
+      "translated": 11,
+      "autoInpaint": true
+    },
+    {
+      "file": "06.jpg",
+      "boxes": 10,
+      "translated": 10,
+      "autoInpaint": true
+    },
+    {
+      "file": "07.jpg",
+      "boxes": 15,
+      "translated": 15,
+      "autoInpaint": true
+    }
+  ],
+  "notes": "第三轮：修图掩码构造顺序修正（先膨胀后裁剪）+ 重墨图形框平涂；7 页修图统计由 scripts/bench-manga.mjs --restat 逐页补测（纯本地模型，无云端费用）"
+}

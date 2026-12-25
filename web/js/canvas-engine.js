@@ -1,6 +1,7 @@
 import { state, currentPage, currentBox, isSfxKept, STATUS_COLOR, history, cloneBoxes, cloneBox } from './state.js';
 import { drawTypesetText } from './typeset.js';
 import { loadImage } from './api.js';
+import { normalizeRegion } from './region-undo.js';
 
 export const autoCtx = state.autoCanvas.getContext('2d', { willReadFrequently: true });
 export const paintCtx = state.paintCanvas.getContext('2d', { willReadFrequently: true });
@@ -15,6 +16,9 @@ let pointerImgPt = null; // { px, py } when hovering over canvas
 let dragState = null;
 let spaceDown = false;
 let panState = null;
+let regionDraft = null; // 框选撤回拖拽中的选区（页面归一化坐标）
+let regionFlash = null; // 最近一次框选撤回的高亮：{ region, boxIds }
+let regionFlashTimer = 0;
 
 const HANDLE_CURSORS = {
   nw: 'nwse-resize',
@@ -203,6 +207,37 @@ export function initCanvasEngine(dom, callbacks) {
         }
         overCtx.restore();
       }
+    }
+
+    // 智能框选撤回：拖拽中的选区虚线框 + 撤回对象高亮
+    const drawRegionMark = (rect, boxIds, active) => {
+      const rx = rect.x * W, ry = rect.y * H, rw = rect.w * W, rh = rect.h * H;
+      overCtx.save();
+      overCtx.fillStyle = active ? 'rgba(91, 108, 255, 0.10)' : 'rgba(239, 90, 90, 0.07)';
+      overCtx.fillRect(rx, ry, rw, rh);
+      overCtx.strokeStyle = active ? '#5b6cff' : '#ef5a5a';
+      overCtx.lineWidth = 1.8 * inv;
+      overCtx.setLineDash([7 * inv, 5 * inv]);
+      overCtx.strokeRect(rx, ry, rw, rh);
+      overCtx.setLineDash([]);
+      if (boxIds && boxIds.length) {
+        const idSet = new Set(boxIds.map(String));
+        for (const box of boxes) {
+          if (!idSet.has(String(box.id))) continue;
+          overCtx.fillStyle = 'rgba(239, 90, 90, 0.16)';
+          overCtx.fillRect(box.x * W, box.y * H, box.w * W, box.h * H);
+          overCtx.strokeStyle = '#ef5a5a';
+          overCtx.lineWidth = 2.4 * inv;
+          overCtx.strokeRect(box.x * W, box.y * H, box.w * W, box.h * H);
+        }
+      }
+      overCtx.restore();
+    };
+    if (regionDraft && regionDraft.w > 0 && regionDraft.h > 0) {
+      drawRegionMark(regionDraft, null, true);
+    }
+    if (regionFlash) {
+      drawRegionMark(regionFlash.region, regionFlash.boxIds, false);
     }
 
     // 仿制图章取样点
@@ -667,6 +702,13 @@ export function initCanvasEngine(dom, callbacks) {
       return;
     }
 
+    if (state.tool === 'region-undo') {
+      dragState = { type: 'region-undo', startNx: pt.nx, startNy: pt.ny };
+      regionDraft = { x: pt.nx, y: pt.ny, w: 0, h: 0 };
+      requestOverlay();
+      return;
+    }
+
     // select tool: check selected box handles first
     const sel = currentBox();
     if (sel) {
@@ -732,6 +774,9 @@ export function initCanvasEngine(dom, callbacks) {
       strokeLayerSegment(d.layer, d.lastX, d.lastY, pt.px, pt.py);
       d.lastX = pt.px;
       d.lastY = pt.py;
+    } else if (d.type === 'region-undo') {
+      regionDraft = normalizeRegion(d.startNx, d.startNy, pt.nx, pt.ny);
+      requestOverlay();
     } else if (d.type === 'move') {
       d.moved = true;
       d.box.x = Math.max(0, Math.min(1 - d.box.w, Number((pt.nx - d.offsetX).toFixed(4))));
@@ -777,6 +822,20 @@ export function initCanvasEngine(dom, callbacks) {
     const d = dragState;
     dragState = null;
     const page = currentPage();
+
+    if (d.type === 'region-undo') {
+      const region = regionDraft;
+      regionDraft = null;
+      const W = state.rawImg?.naturalWidth || 0;
+      const H = state.rawImg?.naturalHeight || 0;
+      requestOverlay();
+      if (!region || region.w * W < 4 || region.h * H < 4) {
+        callbacks.onRegionUndoCancel?.();
+        return;
+      }
+      callbacks.onRegionUndoSelect?.(region);
+      return;
+    }
 
     if (d.type === 'draw') {
       const realW = d.box.w * state.rawImg.naturalWidth;
@@ -843,6 +902,12 @@ export function initCanvasEngine(dom, callbacks) {
     const rawUrl = `/api/projects/${state.project.id}/files/raw/${encodeURIComponent(page.rawFile)}?t=${Date.now()}`;
     const img = await loadImage(rawUrl);
     state.rawImg = img;
+    regionDraft = null;
+    if (regionFlashTimer) {
+      clearTimeout(regionFlashTimer);
+      regionFlashTimer = 0;
+    }
+    regionFlash = null;
     for (const [cv, c] of [
       [state.autoCanvas, autoCtx],
       [state.paintCanvas, paintCtx],
@@ -877,6 +942,13 @@ export function initCanvasEngine(dom, callbacks) {
   function applyHistoryEntry(entry, dir, opts = {}) {
     const page = currentPage();
     if (!page) return;
+    if (entry.type === 'batch') {
+      // 复合记录（如「智能框选撤回」）：undo 逆序还原子记录，redo 正序重放
+      const list = Array.isArray(entry.entries) ? entry.entries : [];
+      const seq = dir === 'undo' ? [...list].reverse() : list;
+      for (const child of seq) applyHistoryEntry(child, dir, {});
+      return;
+    }
     if (entry.type === 'boxes') {
       // 框级记录（含「撤回此框」补生成的记录）只影响它自己的那个气泡
       const scopedBoxId = opts.boxId
@@ -919,6 +991,18 @@ export function initCanvasEngine(dom, callbacks) {
     page.boxes.forEach((b, i) => { b.order = i + 1; });
   }
 
+  /** 框选撤回完成后，高亮被命中的对象与选区一小段时间。 */
+  function flashRegionUndo(boxIds, region, ms = 1600) {
+    regionFlash = { boxIds: (boxIds || []).map(String), region };
+    if (regionFlashTimer) clearTimeout(regionFlashTimer);
+    regionFlashTimer = setTimeout(() => {
+      regionFlash = null;
+      regionFlashTimer = 0;
+      requestOverlay();
+    }, ms);
+    requestOverlay();
+  }
+
   return {
     fitZoom,
     setZoomAtCenter,
@@ -932,5 +1016,6 @@ export function initCanvasEngine(dom, callbacks) {
     setSpacePanning,
     setComparingRaw,
     applyHistoryEntry,
+    flashRegionUndo,
   };
 }

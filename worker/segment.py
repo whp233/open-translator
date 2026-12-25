@@ -266,12 +266,16 @@ def _profiles(safe: np.ndarray, x0: int, y0: int, step: int = PROFILE_STEP, ink:
     }
 
 def _polygon(region_mask: np.ndarray, x0: int, y0: int, w: int, h: int, eps: float = 1.6) -> List[List[float]]:
+    """轮廓 → 页面归一化多边形（x0/y0 是 region_mask 左上角在整页的像素原点，必须加上）。"""
     cnts, _ = cv2.findContours((region_mask > 0).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not cnts:
         return []
     c = max(cnts, key=cv2.contourArea)
     ap = cv2.approxPolyDP(c, eps, True)
-    return [[round(float(p[0][0]) / w, 4), round(float(p[0][1]) / h, 4)] for p in ap]
+    return [
+        [round((float(x0) + float(p[0][0])) / w, 4), round((float(y0) + float(p[0][1])) / h, 4)]
+        for p in ap
+    ]
 
 
 def _glyph_metrics(ink: np.ndarray) -> Dict[str, Any]:

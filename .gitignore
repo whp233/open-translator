@@ -8,7 +8,11 @@ gallery-test/current-*.png
 worker/models/*.onnx
 worker/models/*.pt
 worker/__pycache__/
+__pycache__/
+*.pyc
 *.log
 .DS_Store
 Thumbs.db
 worker/.venv/
+benchmark/pages/
+benchmark/reports/**/*.png

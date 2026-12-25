@@ -491,6 +491,7 @@ svg.ico {
 .canvas-viewport.panning, .canvas-viewport.panning * { cursor: grabbing !important; }
 body[data-tool="hand"] .canvas-viewport { cursor: grab; }
 body[data-tool="draw"] .canvas-viewport { cursor: crosshair; }
+body[data-tool="region-undo"] .canvas-viewport { cursor: crosshair; }
 body[data-tool="brush"] .canvas-viewport, body[data-tool="clone"] .canvas-viewport, body[data-tool="eraser"] .canvas-viewport { cursor: none; }
 
 .canvas-transform {

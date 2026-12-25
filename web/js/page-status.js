@@ -118,11 +118,13 @@ export function stageStatus(page, projectSfxMode = 'translate') {
   const filled = boxes.filter((b) => (b.originalText || '').trim()).length;
   const need = boxes.filter((b) => !isSfxKeptBox(b, projectSfxMode) && (b.originalText || '').trim());
   const translated = need.filter((b) => (b.translatedText || '').trim()).length;
+  // 「智能框选撤回」会局部还原修图层：在重新修图前，本页修图阶段不算完成
+  const pendingInpaint = boxes.some((b) => b?.needsInpaint);
   return {
     noText: false,
     detect: { done: boxes.length > 0, meta: boxes.length ? `${boxes.length} 框` : '' },
     ocr: { done: filled > 0, meta: boxes.length ? `${filled}/${boxes.length}` : '' },
-    inpaint: { done: !!page?.autoInpaintFile, meta: page?.autoInpaintFile ? '已修' : '' },
+    inpaint: { done: !!page?.autoInpaintFile && !pendingInpaint, meta: pendingInpaint ? '待重修' : (page?.autoInpaintFile ? '已修' : '') },
     translate: { done: need.length > 0 && translated === need.length, meta: need.length ? `${translated}/${need.length}` : '' },
   };
 }

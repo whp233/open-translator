@@ -93,6 +93,24 @@ export class HistoryManager {
     this.onChange?.();
   }
 
+  /**
+   * 复合记录：一次逻辑操作里同时改了图层与气泡（如「智能框选撤回」），
+   * Ctrl+Z 一步还原。子记录保持原有类型，应用时按 undo 逆序 / redo 正序执行。
+   */
+  pushBatch(entries, label = '组合操作') {
+    const s = this._stack();
+    if (!s) return;
+    const list = (entries || []).filter(Boolean);
+    if (!list.length) return;
+    for (const e of list) {
+      if (e.type === 'boxes' && !e.boxDiff) e.boxDiff = buildBoxDiff(e.before, e.after);
+    }
+    s.undo.push({ type: 'batch', entries: list, label });
+    if (s.undo.length > this.limit) s.undo.shift();
+    s.redo = [];
+    this.onChange?.();
+  }
+
   undo(applyEntry) {
     const s = this._stack();
     if (!s || !s.undo.length) return false;

@@ -25,6 +25,7 @@ export function loadSettings() {
     detectConf: 0.38,
     detectDilate: 3,
     detectDenoise: false,
+    inpaintMode: 'full', // full = 全自动修复（完整流程，质量优先）| fast = 白泡浏览器直填
   };
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || localStorage.getItem('open_translator_settings_v2') || '{}');
@@ -59,7 +60,7 @@ export const state = {
   hoverBoxId: null,
   statusFilter: 'all',
   pageQueueFilter: 'all', // all | review
-  tool: 'select', // select | hand | draw | brush | clone | eraser
+  tool: 'select', // select | hand | draw | brush | clone | eraser | region-undo
   eraseTarget: 'paint', // paint | auto
   cloneSrcMode: 'raw', // raw | composite
   brushSize: 24,

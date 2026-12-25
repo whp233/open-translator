@@ -10,6 +10,7 @@ import { buildBubbleCollage } from './js/collage.js';
 import { buildZipBlob, canvasToPngBytes } from './js/zip.js';
 import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine.js';
 import { routeAndFillBubbles, boxRectPx } from './js/white-bubble.js';
+import { boxesInRegion, revertBoxesForRegion, boxPixelRects, imageDataHasPixels } from './js/region-undo.js';
 import {
   showToast, showModalConfirm, showModalInput,
   renderPageList, renderBoxList, updateBoxSummary, syncTypesetInspector, renderGlossary, syncToolSelectionUI, formatBoxPreview,
@@ -144,6 +145,7 @@ const els = {
   workerUrlInput: document.getElementById('workerUrlInput'),
   workerTokenInput: document.getElementById('workerTokenInput'),
   inpaintWorkerUrlInput: document.getElementById('inpaintWorkerUrlInput'),
+  inpaintModeSelect: document.getElementById('inpaintModeSelect'),
   presetLocalWorkerBtn: document.getElementById('presetLocalWorkerBtn'),
   testWorkerBtn: document.getElementById('testWorkerBtn'),
   workerStatusBox: document.getElementById('workerStatusBox'),
@@ -307,6 +309,9 @@ function selectTool(toolName) {
   if (toolName === 'clone' && !state.cloneSource) {
     setStatus('仿制图章：按住 Alt+点击（或点上方「设取样点」）吸取干净网点');
   }
+  if (toolName === 'region-undo') {
+    setStatus('智能框选撤回：在画布上拖框选住要撤回的气泡区域，只还原区域内对象的翻译 / 修图 / 排版，区域外成果保持不变');
+  }
 }
 
 const canvas = initCanvasEngine(
@@ -351,6 +356,12 @@ const canvas = initCanvasEngine(
     },
     onCloneSampled(pt) {
       setStatus(`图章取样点已设在 (${Math.round(pt.px)}, ${Math.round(pt.py)})，可直接涂抹修补`);
+    },
+    onRegionUndoSelect(region) {
+      applyRegionUndo(region);
+    },
+    onRegionUndoCancel() {
+      setStatus('框选区域太小已取消：请拖出一个覆盖目标气泡的选框');
     },
     onMutate() {
       renderPipeline();
@@ -793,10 +804,17 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
 
 async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) {
   if (!page) { showToast('请先导入并选中一页漫画', 'error'); return false; }
+  // 自动修复模式：full = 全自动修复（所有框走完整修复流程，质量优先）；fast = 白泡浏览器直填（省一次节点往返）
+  const inpaintMode = state.settings.inpaintMode === 'fast' ? 'fast' : 'full';
+  const fullAuto = inpaintMode !== 'fast';
+  if (!targetIds && !page.boxes.length) {
+    showToast('本页还没有气泡框，请先切框或手动画框', 'info');
+    return false;
+  }
   busyStage = 'inpaint';
   renderPipeline();
-  setStatus(targetIds ? '正在对选中气泡执行局部修补...' : '正在执行分级修图（浏览器纯白直填 + 复杂网点模型修补）...');
-  // 零传输第一层：浏览器侧分类 + 纯白气泡直填（ADR-01/05），只把非白框送视觉节点
+  setStatus(targetIds ? '正在对选中气泡执行局部修补...' : fullAuto ? '正在执行全自动修复（完整流程：气泡区域裁剪 + 字形掩码 + LaMa 模型修补 + 残字自检）...' : '正在执行分级修图（浏览器纯白直填 + 复杂网点模型修补）...');
+  // 零传输第一层（仅快速模式）：浏览器侧分类 + 纯白气泡直填（ADR-01/05），只把非白框送视觉节点
   let localRoute = null;
   let localAutoCanvas = null;
   let remainingBoxes = page.boxes;
@@ -804,7 +822,7 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
   let textureCount = 0;
   let sfxCount = 0;
   try {
-    if (!targetIds && page.id === state.pageId && state.rawImg) {
+    if (!targetIds && !fullAuto && page.id === state.pageId && state.rawImg) {
       const W = state.rawImg.naturalWidth, H = state.rawImg.naturalHeight;
       const off = document.createElement('canvas');
       off.width = W; off.height = H;
@@ -875,6 +893,10 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
         const after = autoCtx.getImageData(bx, by, bw, bh);
         history.push({ type: 'layer', layer: 'auto', rect: { x: bx, y: by, w: bw, h: bh }, before, after, label: '单框 AI 修补' });
       }
+      const doneIds = new Set((targetIds || []).map(String));
+      for (const b of page.boxes) {
+        if (doneIds.has(String(b.id))) delete b.needsInpaint;
+      }
       state.dirtyAuto = true;
       canvas.requestComposite();
       markDirty();
@@ -882,7 +904,18 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
       return true;
     }
 
-    if (res.autoInpaintFile) page.autoInpaintFile = res.autoInpaintFile;
+    if (res.autoInpaintFile) {
+      page.autoInpaintFile = res.autoInpaintFile;
+      // 整页重修完成：清掉「框选撤回」留下的对象待重修标记
+      let hadPending = false;
+      for (const b of page.boxes) {
+        if (b.needsInpaint) {
+          delete b.needsInpaint;
+          hadPending = true;
+        }
+      }
+      if (hadPending) markDirty();
+    }
     if (page.id === state.pageId) {
       autoCtx.clearRect(0, 0, state.autoCanvas.width, state.autoCanvas.height);
       await canvas.loadLayerIfExists(page.autoInpaintFile, 'auto', autoCtx);
@@ -901,8 +934,10 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
     renderPageList(els);
     const s = res.stats || {};
     const rttText = Number.isFinite(res.roundTripMs) ? ` / 含传输 ${res.roundTripMs}ms` : '';
-    const localText = localRoute ? `零传输直填 ${flatCount} 框 + 模型修补 ${textureCount + sfxCount} 框 / ` : '';
-    setStatus(`修图完成 (${localText}推理 ${s.elapsedMs || 0}ms${rttText})：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}，兜底 ${s.fallbackInpainted || 0}`);
+    const localText = localRoute ? `零传输直填 ${flatCount} 框 + 模型修补 ${textureCount + sfxCount} 框 / ` : (fullAuto ? '全自动完整流程 / ' : '');
+    const modelTag = s.modelName && s.modelName !== 'none' ? `（${s.modelName}）` : '';
+    const heavyTag = s.heavyInkFlat ? `，重墨平涂 ${s.heavyInkFlat}` : '';
+    setStatus(`修图完成 (${localText}推理 ${s.elapsedMs || 0}ms${rttText})：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}${modelTag}，残字补修 ${s.residualRepaired || 0}，裁形 ${s.shapeClipped || 0} 框，兜底 ${s.fallbackInpainted || 0}${heavyTag}`);
     return true;
   } catch (err) {
     // 视觉节点离线时保留浏览器已完成的纯白直填，避免整页白做
@@ -1159,6 +1194,80 @@ function undoBoxById(boxId) {
   markDirty();
   const box = page.boxes.find((b) => b.id === boxId);
   showToast(`已撤回${box ? ` #${box.order}` : ''} 的「${entry.label || '操作'}」`, 'success', 2600);
+  return true;
+}
+
+/**
+ * 智能框选撤回：鼠标框选一片区域后，识别区域内的汉化对象（气泡框），
+ * 只回滚这些对象自己的翻译 / 嵌字 / 修图成果，保留选区外（以及未被命中对象）的成果。
+ * 对象本身（框位、OCR 原文）保留，方便重新翻译或单独重跑修图；整次操作可 Ctrl+Z 恢复。
+ */
+function applyRegionUndo(region) {
+  const page = currentPage();
+  if (!page || !state.rawImg) return false;
+  const targets = boxesInRegion(page.boxes, region);
+  if (!targets.length) {
+    showToast('框选区域内没有识别到气泡对象（请框住要撤回的气泡）', 'info', 2600);
+    return false;
+  }
+  const beforeBoxes = cloneBoxes(page.boxes);
+  const targetIds = targets.map((b) => String(b.id));
+  const reverted = revertBoxesForRegion(page.boxes, targetIds);
+  page.boxes = reverted.boxes;
+
+  const W = state.rawImg.naturalWidth;
+  const H = state.rawImg.naturalHeight;
+  const rects = boxPixelRects(targets, W, H, 2);
+  const entries = [];
+  let clearedBoxes = 0;
+  for (let i = 0; i < targets.length; i++) {
+    const r = rects[i];
+    if (!r) continue;
+    const autoBefore = autoCtx.getImageData(r.x, r.y, r.w, r.h);
+    const paintBefore = paintCtx.getImageData(r.x, r.y, r.w, r.h);
+    autoCtx.clearRect(r.x, r.y, r.w, r.h);
+    paintCtx.clearRect(r.x, r.y, r.w, r.h);
+    const autoAfter = autoCtx.getImageData(r.x, r.y, r.w, r.h);
+    const paintAfter = paintCtx.getImageData(r.x, r.y, r.w, r.h);
+    let cleared = false;
+    if (imageDataHasPixels(autoBefore)) {
+      entries.push({ type: 'layer', layer: 'auto', rect: r, before: autoBefore, after: autoAfter, label: '框选撤回修图' });
+      cleared = true;
+    }
+    if (imageDataHasPixels(paintBefore)) {
+      entries.push({ type: 'layer', layer: 'paint', rect: r, before: paintBefore, after: paintAfter, label: '框选撤回修图' });
+      cleared = true;
+    }
+    if (cleared) {
+      clearedBoxes++;
+      // 记录在对象上（随 boxes 历史快照一起撤销/重做），下次「处理本页」会重跑修图
+      const nb = page.boxes.find((b) => String(b.id) === String(targets[i].id));
+      if (nb) nb.needsInpaint = true;
+    }
+  }
+  if (!reverted.changedIds.length && !clearedBoxes) {
+    page.boxes = beforeBoxes;
+    showToast('框选区域内的对象没有可撤回的汉化成果', 'info', 2400);
+    return false;
+  }
+  if (clearedBoxes) {
+    state.dirtyAuto = true;
+    state.dirtyPaint = true;
+  }
+  entries.push({ type: 'boxes', before: beforeBoxes, after: cloneBoxes(page.boxes), label: '框选撤回' });
+  history.pushBatch(entries, '框选撤回');
+
+  renderBoxList(els);
+  renderPipeline();
+  renderPageList(els);
+  syncTypesetInspector(els);
+  syncToolSelectionUI(els);
+  canvas.requestComposite();
+  canvas.flashRegionUndo(targetIds, region);
+  markDirty();
+  const nums = targets.map((b) => `#${b.order}`).join('、');
+  showToast(`已撤回 ${targets.length} 个对象（${nums}）的汉化成果：译文/嵌字已清除，修图已还原；Ctrl+Z 可恢复`, 'success', 4200);
+  setStatus(`智能框选撤回：已还原 ${targets.length} 个对象（${nums}）的翻译 / 修复 / 排版；选区外成果保持不变`);
   return true;
 }
 
@@ -2115,6 +2224,7 @@ function bindEvents() {
       chatModel: els.chatModelInput.value.trim() || 'deepseek-chat',
       workerUrl: els.workerUrlInput.value.trim() || 'http://127.0.0.1:8765',
       inpaintWorkerUrl: els.inpaintWorkerUrlInput.value.trim(),
+      inpaintMode: els.inpaintModeSelect?.value === 'fast' ? 'fast' : 'full',
       workerToken: els.workerTokenInput.value.trim(),
       batchOcr: els.batchOcrInput.checked,
     };
@@ -2167,7 +2277,7 @@ function bindEvents() {
   });
 
   // Global Keyboard Shortcuts
-  const TOOL_KEYS = { v: 'select', h: 'hand', r: 'draw', b: 'brush', s: 'clone', e: 'eraser' };
+  const TOOL_KEYS = { v: 'select', h: 'hand', r: 'draw', b: 'brush', s: 'clone', e: 'eraser', u: 'region-undo' };
   const inInput = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
   const anyDialogOpen = () => els.settingsDialog.open || els.detectParamsDialog.open || els.helpDialog.open || document.getElementById('modalDialog').open;
 
@@ -2290,6 +2400,7 @@ async function init() {
   els.chatModelInput.value = state.settings.chatModel;
   els.workerUrlInput.value = state.settings.workerUrl;
   els.inpaintWorkerUrlInput.value = state.settings.inpaintWorkerUrl || '';
+  if (els.inpaintModeSelect) els.inpaintModeSelect.value = state.settings.inpaintMode === 'fast' ? 'fast' : 'full';
   els.workerTokenInput.value = state.settings.workerToken || '';
   els.batchOcrInput.checked = Boolean(state.settings.batchOcr);
   if (els.uiStyleSelect) els.uiStyleSelect.value = UI_STYLE;

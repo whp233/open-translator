@@ -129,3 +129,16 @@ test('白泡候选剪除：小框里只有无假名的 1–3 个汉字也判噪�
   assert.deepEqual(dropped.map((b) => b.id), ['a']);
   assert.deepEqual(kept.map((b) => b.id), ['b', 'c', 'd']);
 });
+test('框选撤回后标记待重修：修图阶段不算完成，重新修图后恢复', () => {
+  const page = {
+    boxes: [{ id: 'b1', originalText: 'あ', translatedText: '啊', status: 'draft', needsInpaint: true }],
+    autoInpaintFile: 'x_auto.png',
+  };
+  const st = stageStatus(page);
+  assert.equal(st.inpaint.done, false);
+  assert.equal(st.inpaint.meta, '待重修');
+  delete page.boxes[0].needsInpaint;
+  const st2 = stageStatus(page);
+  assert.equal(st2.inpaint.done, true);
+  assert.equal(st2.inpaint.meta, '已修');
+});

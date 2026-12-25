@@ -9,6 +9,7 @@ import base64
 import gc
 import io
 import json
+import math
 import os
 import platform
 import secrets
@@ -35,11 +36,16 @@ if str(ROOT_DIR) not in sys.path:
 from segment import build_regions  # noqa: E402
 MODELS_DIR = Path(os.environ.get("OT_MODELS_DIR", ROOT_DIR / "models"))
 CTD_MODEL_PATH = MODELS_DIR / "comictextdetector.pt.onnx"
+# 修图模型优先级（质量优先，依据 scripts/inpaint-eval.py 实测）：
+# 1) 通用 LaMa 512（PSNR/SSIM 最高）2) 漫画微调 LaMa 动态分辨率（备选）3) 旧文件名兼容
 LAMA_CANDIDATES = [
     MODELS_DIR / "lama_large_512px.onnx",
+    MODELS_DIR / "lama-manga.onnx",
     MODELS_DIR / "lama_fp32.onnx",
     MODELS_DIR / "lama.onnx",
 ]
+# 动态分辨率 LaMa 的最大输入边长（质量/耗时折中，可用环境变量调整）
+INPAINT_MAX_SIDE = int(os.environ.get("OT_INPAINT_MAX_SIDE", "768"))
 
 # 4GB 内存 PC 强烈建议开启低内存模式（默认开启）
 LOW_MEM_MODE = os.environ.get("OT_LOW_MEM", "1") != "0"
@@ -159,6 +165,7 @@ class VisionEngine:
                 "ctd": CTD_MODEL_PATH.exists() and ort is not None,
                 "lama": lama_path is not None and ort is not None,
                 "lamaFile": lama_path.name if lama_path else None,
+                "inpaintModel": ("lama-manga" if lama_path and "manga" in lama_path.name else ("lama" if lama_path else "telea")),
             },
             "modelsDir": str(MODELS_DIR),
         }
@@ -526,252 +533,392 @@ class VisionEngine:
             boxes = sorted(boxes, key=lambda b: b['w'] * b['h'], reverse=True)[:35]
         return boxes, mask
 
-    # -------------------- 2. 分级局部背景修补 --------------------
-    def inpaint(self, img_rgb: np.ndarray, mask_u8: np.ndarray, boxes: list, pad_px=96, dilate_px=2):
+    # -------------------- 2. 分级局部背景修补 v2 --------------------
+    # 与 v1 的差别（2026-12-25）：
+    #   1) 修掉 segment.py polygon 坐标 bug 的兼容：旧工程里「框内局部坐标」的 polygon 自动按框原点平移；
+    #   2) 掩码 = CTD 文字掩码 + 「贴近文字」的漏检字形补全（不再把框内所有深色连通域 / 光晕放射线当字擦掉）；
+    #   3) 纯色判定改用「内区离群点的空间分布」：放射光晕 / 渐变 / 网点 / 压人物 一律走模型，避免整块填白；
+    #   4) 复杂背景走漫画微调 LaMa（动态分辨率，不强制压到 512 正方），不可用时退回通用 LaMa / MI-GAN / Telea；
+    #   5) 残字自检（纯色框，字带内补一轮）+ 1px 羽化合成减少接缝。
+
+    @staticmethod
+    def _polygon_to_local(shape, b, w, h, bx1, by1, bw, bh, base_bool=None):
+        """shape.polygon → 框局部 bool 蒙版。
+
+        正常数据是页面归一化坐标；旧版 segment.py 的 _polygon 漏加 offset，
+        存下来的是「框内局部像素 / 页宽高」。两种解释各生成一份掩膜，
+        选与 CTD 文字掩码覆盖率更高的那个（旧工程无需重跑区域识别也能正确裁剪）。
+        """
+        if not isinstance(shape, dict) or shape.get("kind") == "none":
+            return None
+        poly = shape.get("polygon")
+        if not isinstance(poly, list) or len(poly) < 3:
+            return None
+        pts = []
+        bx, by = float(b.get("x", 0)), float(b.get("y", 0))
+        for p in poly:
+            if not isinstance(p, (list, tuple)) or len(p) < 2:
+                continue
+            try:
+                px, py = float(p[0]), float(p[1])
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(px) and math.isfinite(py):
+                pts.append((px, py))
+        if len(pts) < 3:
+            return None
+
+        def _make(page_pts):
+            lp = []
+            for px, py in page_pts:
+                x = int(round(px * w)) - bx1
+                y = int(round(py * h)) - by1
+                if -bw <= x <= 2 * bw and -bh <= y <= 2 * bh:
+                    lp.append([x, y])
+            if len(lp) < 3:
+                return None
+            pu = np.zeros((bh, bw), np.uint8)
+            cv2.fillPoly(pu, [np.array(lp, dtype=np.int32)], 1)
+            if int(pu.sum()) > int(0.12 * bw * bh):
+                return pu > 0
+            return None
+
+        # 正常解释：页面归一化坐标；旧版解释：局部像素 / 页宽高 → 页面坐标 = 框原点 + 数值
+        m_page = _make(pts)
+        m_legacy = _make([(bx + px, by + py) for px, py in pts])
+        if m_page is None and m_legacy is None:
+            return None
+        if m_page is None:
+            return m_legacy
+        if m_legacy is None:
+            return m_page
+        if base_bool is not None and base_bool.any():
+            c_page = int((base_bool & m_page).sum())
+            c_legacy = int((base_bool & m_legacy).sum())
+            if c_legacy > c_page:
+                return m_legacy
+            return m_page
+        inside = sum(1 for px, py in pts if bx - 0.03 <= px <= bx + float(b.get("w", 1)) + 0.03 and by - 0.03 <= py <= by + float(b.get("h", 1)) + 0.03)
+        return m_page if inside >= len(pts) * 0.5 else m_legacy
+
+    @staticmethod
+    def _mask_ink_like(gray, bg_luma):
+        """按底色极性给出「像墨迹」的二值图（浅底取深墨，深底取亮墨）。"""
+        if bg_luma >= 135:
+            return (gray < min(150, int(bg_luma - 35))).astype(np.uint8)
+        return (gray > max(105, int(bg_luma + 35))).astype(np.uint8)
+
+    def _complete_mask(self, box_gray, base_bool, inside_bool, bw, bh):
+        """在 CTD 文字掩码基础上补入「贴近文字」的漏检字形（假名/笔画/标点）。
+        只吸收文字带（距已有掩码 <= 约 7% 短边）内的墨迹连通域，且排除细长放射线/大块人物/背景纹理。
+        返回 (mask_bool, added_components)。
+        """
+        base = base_bool.astype(np.uint8)
+        bg_luma = float(np.median(box_gray[base == 0])) if (base == 0).any() else 255.0
+        ink = self._mask_ink_like(box_gray, bg_luma)
+        if inside_bool is not None:
+            ink = np.where(inside_bool, ink, 0).astype(np.uint8)
+        n, lbl, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+        extra = np.zeros_like(base)
+        added = 0
+        near_r = int(max(7, min(20, round(0.07 * min(bw, bh)))))
+        near = cv2.dilate(base, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * near_r + 1, 2 * near_r + 1)), iterations=1)
+        max_side_box = max(bw, bh)
+        for cid in range(1, n):
+            cx, cy, cw, ch, area = stats[cid]
+            if area < 3:
+                continue
+            if cw > bw * 0.55 or ch > bh * 0.55 or area > 0.08 * bw * bh:
+                continue
+            long_side, short_side = max(cw, ch), max(1, min(cw, ch))
+            if long_side > 0.28 * max_side_box and long_side / short_side > 6.0:
+                continue  # 细长放射线 / 分格线 / 人物轮廓，不碰
+            comp = lbl == cid
+            if np.any(comp & (near > 0)):
+                extra[comp] = 1
+                added += 1
+        if base.sum() == 0:
+            # 掩码为空：只取「像字」的孤立连通域兜底（不再整框扫深色）
+            for cid in range(1, n):
+                cx, cy, cw, ch, area = stats[cid]
+                if area < 6 or area > 0.04 * bw * bh:
+                    continue
+                if cw > 0.35 * bw or ch > 0.35 * bh:
+                    continue
+                if max(cw, ch) / max(1, min(cw, ch)) > 5.0:
+                    continue
+                if cx < 2 or cy < 2 or cx + cw > bw - 2 or cy + ch > bh - 2:
+                    continue
+                extra[lbl == cid] = 1
+                added += 1
+        return (base_bool | extra.astype(bool)), added
+
+    @staticmethod
+    def _classify_bg(box_rgb, box_gray, mask_bool, inside_bool):
+        """背景是否为可纯色填充的平坦底（白泡/纯色底）。
+        关键：不只看「内缩区中位色占比」，还看离群像素在空间上的分布——
+        放射光晕、渐变、网点、压人物都会在内缩区留下成片离群点，必须交给模型而不是整块填白。
+        """
+        bh, bw = box_gray.shape
+        ix1, ix2 = int(bw * 0.12), max(int(bw * 0.88), int(bw * 0.12) + 1)
+        iy1, iy2 = int(bh * 0.12), max(int(bh * 0.88), int(bh * 0.12) + 1)
+        sub = box_rgb[iy1:iy2, ix1:ix2]
+        m = mask_bool[iy1:iy2, ix1:ix2].copy()
+        if inside_bool is not None:
+            m = m | (~inside_bool[iy1:iy2, ix1:ix2])
+        pix = sub[~m]
+        if len(pix) < 24:
+            pix = box_rgb[~mask_bool]
+            m_all = np.zeros((bh, bw), bool)
+            sub_full = box_rgb
+            out_map = None
+        else:
+            sub_full = sub
+            m_all = m
+            out_map = "inner"
+        if len(pix) < 12:
+            return False, None, {}
+        med = np.median(pix, axis=0)
+        diff = np.max(np.abs(pix.astype(np.int16) - med.astype(np.int16)), axis=1)
+        inliers = diff <= 20
+        inlier_ratio = float(inliers.mean())
+        std_in = float(pix[inliers].std()) if inliers.any() else 999.0
+        diff_map = np.max(np.abs(sub_full.astype(np.int16) - med.astype(np.int16)), axis=2)
+        out_bool = (diff_map > 35) & (~m_all)
+        n_out = int(out_bool.sum())
+        cells = 0
+        if n_out > 0:
+            oh, ow = out_bool.shape
+            for gy in range(3):
+                for gx in range(3):
+                    y0, y1 = gy * oh // 3, (gy + 1) * oh // 3
+                    x0, x1 = gx * ow // 3, (gx + 1) * ow // 3
+                    if int(out_bool[y0:y1, x0:x1].sum()) >= 6:
+                        cells += 1
+        out_ratio = n_out / max(1, int((~m_all).sum()))
+        is_solid = inlier_ratio >= 0.94 and std_in < 12.0 and (out_ratio <= 0.006 or cells <= 1)
+        if not is_solid and inlier_ratio >= 0.92 and std_in < 13.0 and cells <= 1 and out_ratio <= 0.02:
+            is_solid = True
+        color = np.median(pix[inliers], axis=0).astype(np.uint8) if inliers.any() else med.astype(np.uint8)
+        # 「重墨图形框」判据：掩码覆盖率高 + 笔画粗 => 擦除区是大面积实心墨块，
+        # LaMa 在这种区域会补出竖条纹（实测封面 logo 框 05#3 / 07#3），必须改走平底填充。
+        # 再叠加「背景平坦度」门槛，避免把网点/渐变底的黑底白字框误判成图形框。
+        mask_cov = float(mask_bool.sum()) / max(1, bw * bh)
+        dt = cv2.distanceTransform(mask_bool.astype(np.uint8), cv2.DIST_L2, 3)
+        dt_vals = dt[mask_bool]
+        stroke_w = float(np.percentile(dt_vals, 90) * 2.0) if dt_vals.size else 0.0
+        heavy_ink = bool(mask_cov >= 0.75 and stroke_w >= 18.0 and inlier_ratio >= 0.75)
+        return is_solid, color, {
+            "inlierRatio": round(inlier_ratio, 3),
+            "outlierRatio": round(out_ratio, 4),
+            "outCells": cells,
+            "maskCoverage": round(mask_cov, 3),
+            "strokeWidth": round(stroke_w, 1),
+            "heavyInk": heavy_ink,
+        }
+
+    @staticmethod
+    def _lama_is_dynamic(sess):
+        try:
+            shapes = sess.get_inputs()[0].shape
+            return any(isinstance(x, str) for x in shapes[2:4])
+        except Exception:
+            return False
+
+    def _inpaint_lama_dynamic(self, sess, crop_rgb, crop_mask, max_side=None):
+        """动态分辨率 LaMa（漫画微调权重）：不再把长条气泡压成 512 正方，保留网点/线条细节。"""
+        max_side = int(max_side or INPAINT_MAX_SIDE)
+        ch, cw = crop_rgb.shape[:2]
+        scale = min(1.0, max_side / max(ch, cw))
+        rgb, msk = crop_rgb, crop_mask
+        if scale < 1.0:
+            nh = max(8, int(round(ch * scale / 8)) * 8)
+            nw = max(8, int(round(cw * scale / 8)) * 8)
+            rgb = cv2.resize(crop_rgb, (nw, nh), interpolation=cv2.INTER_AREA)
+            msk = cv2.resize(crop_mask, (nw, nh), interpolation=cv2.INTER_NEAREST)
+        h, w = rgb.shape[:2]
+        ph, pw = (-h) % 8, (-w) % 8
+        if ph or pw:
+            rgb = cv2.copyMakeBorder(rgb, 0, ph, 0, pw, cv2.BORDER_REFLECT_101)
+            msk = cv2.copyMakeBorder(msk, 0, ph, 0, pw, cv2.BORDER_CONSTANT, value=0)
+        img_t = np.transpose(rgb.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
+        mask_t = (msk.astype(np.float32) > 127).astype(np.float32)[None, None, ...]
+        ins = sess.get_inputs()
+        out = sess.run(None, {ins[0].name: img_t, ins[1].name: mask_t})[0][0]
+        out = np.transpose(out, (1, 2, 0))
+        out = np.clip(out * 255.0 if out.max() <= 1.5 else out, 0, 255).astype(np.uint8)[:h, :w]
+        if (h, w) != (ch, cw):
+            out = cv2.resize(out, (cw, ch), interpolation=cv2.INTER_CUBIC)
+        return out
+
+    def _repair_crop(self, crop_rgb, crop_mask):
+        """按可用模型修补一块 crop：LaMa（首选 512 通用权重；若加载的是动态权重则用动态推理）> Telea。
+        实测 MI-GAN 明显低于 Telea（见 gallery-test/reports/inpaint-eval），已从修图链路移除。返回 (rgb, tag)。"""
+        sess = self._ensure_lama()
+        if sess is not None:
+            if self._lama_is_dynamic(sess):
+                return self._inpaint_lama_dynamic(sess, crop_rgb, crop_mask), "lama-manga"
+            return self._inpaint_lama_onnx(sess, crop_rgb, crop_mask), "lama-512"
+        return cv2.inpaint(crop_rgb, crop_mask, 5, cv2.INPAINT_TELEA), "telea"
+
+    def inpaint(self, img_rgb: np.ndarray, mask_u8: np.ndarray, boxes: list, pad_px=96, dilate_px=2, quality="full"):
         t0 = time.time()
         h, w = img_rgb.shape[:2]
 
         repair_rgba = np.zeros((h, w, 4), dtype=np.uint8)
         solid_filled = 0
-        lama_inpainted = 0
+        model_inpainted = 0
         fallback_inpainted = 0
         shape_clipped = 0
         residual_repaired = 0
+        mask_completed = 0
+        heavy_ink_flat = 0
+        model_name = "none"
 
         if mask_u8 is None or mask_u8.shape[:2] != (h, w):
             mask_u8 = np.zeros((h, w), dtype=np.uint8)
-
-        if mask_u8.max() == 0 and boxes:
-            gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
-            for b in boxes:
-                x1 = max(0, int(round(b["x"] * w)))
-                y1 = max(0, int(round(b["y"] * h)))
-                x2 = min(w, int(round((b["x"] + b["w"]) * w)))
-                y2 = min(h, int(round((b["y"] + b["h"]) * h)))
-                if x2 - x1 < 4 or y2 - y1 < 4:
-                    continue
-                roi = gray[y1:y2, x1:x2]
-                ink = (roi < 140).astype(np.uint8) * 255
-                mask_u8[y1:y2, x1:x2] = np.maximum(mask_u8[y1:y2, x1:x2], ink)
-
-        if dilate_px > 0 and mask_u8.max() > 0:
-            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dilate_px * 2 + 1, dilate_px * 2 + 1))
-            work_mask = cv2.dilate(mask_u8, k, iterations=1)
-        else:
-            work_mask = mask_u8.copy()
+        mask_full = mask_u8 >= 96
 
         regions = boxes if boxes else [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}]
-        complex_crops = []
+        close_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        dil_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(0, int(dilate_px)) + 1, 2 * max(0, int(dilate_px)) + 1))
 
-        # 第一遍：区分「纯色/白底气泡」与「复杂网点/压人物气泡」，并补全漏检字边与假名掩码
         for b in regions:
-            bx1 = max(0, int(round(b["x"] * w)))
-            by1 = max(0, int(round(b["y"] * h)))
-            bx2 = min(w, int(round((b["x"] + b["w"]) * w)))
-            by2 = min(h, int(round((b["y"] + b["h"]) * h)))
+            bx1 = max(0, int(round(float(b.get("x", 0)) * w)))
+            by1 = max(0, int(round(float(b.get("y", 0)) * h)))
+            bx2 = min(w, int(round((float(b.get("x", 0)) + float(b.get("w", 0))) * w)))
+            by2 = min(h, int(round((float(b.get("y", 0)) + float(b.get("h", 0))) * h)))
             if bx2 - bx1 < 4 or by2 - by1 < 4:
                 continue
-
-            box_mask = work_mask[by1:by2, bx1:bx2].copy()
+            bw, bh = bx2 - bx1, by2 - by1
             box_rgb = img_rgb[by1:by2, bx1:bx2]
             box_gray = cv2.cvtColor(box_rgb, cv2.COLOR_RGB2GRAY)
-            bh_box, bw_box = box_mask.shape
 
-            # 区域约束：有气泡轮廓（shape.polygon）时把擦除范围限制在气泡内部，
-            # 避免伤到分格线 / 气泡描边 / 框外人物；无气泡（kind=none，压在画面上）不裁剪。
-            shape = b.get("shape") if isinstance(b.get("shape"), dict) else None
-            inside_bool = None
-            if shape and shape.get("kind") != "none" and isinstance(shape.get("polygon"), list) and len(shape["polygon"]) >= 3:
-                pts = []
-                for p in shape["polygon"]:
-                    if not isinstance(p, (list, tuple)) or len(p) < 2:
-                        continue
-                    pts.append([int(round(float(p[0]) * w)) - bx1, int(round(float(p[1]) * h)) - by1])
-                if len(pts) >= 3:
-                    poly_u8 = np.zeros((bh_box, bw_box), np.uint8)
-                    cv2.fillPoly(poly_u8, [np.array(pts, dtype=np.int32)], 1)
-                    if int(poly_u8.sum()) > int(0.15 * bh_box * bw_box):
-                        inside_bool = poly_u8 > 0
-                        box_mask = np.where(inside_bool, box_mask, 0).astype(np.uint8)
-                        shape_clipped += 1
+            base_raw = mask_full[by1:by2, bx1:bx2].copy()
+            inside_bool = self._polygon_to_local(b.get("shape"), b, w, h, bx1, by1, bw, bh, base_raw)
+            if inside_bool is not None:
+                shape_clipped += 1
+            base_bool = base_raw.copy()
+            if inside_bool is not None:
+                base_bool &= inside_bool
+            mask_bool, added = self._complete_mask(box_gray, base_bool, inside_bool, bw, bh)
+            mask_completed += added
+            if not mask_bool.any():
+                continue
 
-            # 取内缩 12% 的核心背景区判定是否为纯色/白底气泡（网点需 >90% 单一色才算纯色，避免误把网点当纯白）
-            ix1, ix2 = int(bw_box * 0.12), max(int(bw_box * 0.88), int(bw_box * 0.12) + 1)
-            iy1, iy2 = int(bh_box * 0.12), max(int(bh_box * 0.88), int(bh_box * 0.12) + 1)
-            inner_gray = box_gray[iy1:iy2, ix1:ix2]
-            inner_mask = box_mask[iy1:iy2, ix1:ix2]
-            # 排除掩码像素和深色墨迹，看剩余背景本身是否纯色无网点
-            inner_non_mask = box_rgb[iy1:iy2, ix1:ix2][inner_mask == 0]
-            if len(inner_non_mask) < 16:
-                inner_non_mask = box_rgb[box_mask == 0]
+            m = (mask_bool.astype(np.uint8)) * 255
+            # 构造顺序很关键：**先膨胀再裁剪**（与旧版一致）。
+            # CTD 掩码只盖住字形主体，字形最外缘 1~2px 常落在多边形边界内侧；
+            # 先裁后膨胀会让这圈边缘留在掩码外，模型看到半截文字就会把整段文字「复原」出来
+            # （实测 07#b_14 黑底白字竖排被补成白块）。
+            if dilate_px > 0:
+                m = cv2.dilate(m, dil_k, iterations=1)
+            if inside_bool is not None:
+                m = np.where(inside_bool, m, 0).astype(np.uint8)
+            m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, close_k)
+            if dilate_px > 0:
+                m = cv2.dilate(m, dil_k, iterations=1)
+            if inside_bool is not None:
+                # 收尾允许最多 dilate_px 外溢（与旧版等价），但不得越界啃到气泡描边 / 框外人物
+                allowed = cv2.dilate(inside_bool.astype(np.uint8), dil_k, iterations=1) > 0
+                m = np.where(allowed, m, 0).astype(np.uint8)
+            if m.max() == 0:
+                continue
 
-            is_solid = False
-            fill_color = None
-            if len(inner_non_mask) > 16:
-                med = np.median(inner_non_mask, axis=0)
-                diff = np.max(np.abs(inner_non_mask.astype(np.int16) - med.astype(np.int16)), axis=1)
-                inliers = inner_non_mask[diff <= 20]
-                # 要求 88% 以上非掩码背景像素集中在同一纯色内，且排除均匀分布的微小网点噪点
-                if len(inliers) >= len(inner_non_mask) * 0.88 and float(np.std(inliers)) < 11.0:
-                    cand_color = np.median(inliers, axis=0).astype(np.uint8)
-                    ih, iw = inner_gray.shape
-                    diff_2d = np.max(np.abs(box_rgb[iy1:iy2, ix1:ix2].astype(np.int16) - cand_color.astype(np.int16)), axis=2)
-                    outliers = np.logical_and(diff_2d > 35, inner_mask == 0).astype(np.uint8)
-                    is_dot_screen = False
-                    if ih >= 18 and iw >= 18 and np.count_nonzero(outliers) >= 12:
-                        n_out, _, o_stats, _ = cv2.connectedComponentsWithStats(outliers, connectivity=8)
-                        tiny_cells = set()
-                        tiny_count = 0
-                        for oid in range(1, n_out):
-                            ox, oy, ow, oh, oarea = o_stats[oid]
-                            if oarea <= 16 and ow <= 6 and oh <= 6:
-                                tiny_count += 1
-                                cy_c = min(2, int((oy + oh * 0.5) * 3 / max(1, ih)))
-                                cx_c = min(2, int((ox + ow * 0.5) * 3 / max(1, iw)))
-                                tiny_cells.add((cy_c, cx_c))
-                        if tiny_count >= 12 and len(tiny_cells) >= 4:
-                            is_dot_screen = True
-                    if not is_dot_screen:
-                        fill_color = cand_color
-                        is_solid = True
-
-            if is_solid:
+            is_solid, fill_color, info = self._classify_bg(box_rgb, box_gray, mask_bool, inside_bool)
+            heavy_ink = bool(info.get("heavyInk"))
+            if not is_solid and heavy_ink and fill_color is not None:
+                # 重墨图形框（封面 logo / 粗体标题）：擦除区是大面积实心墨块，
+                # LaMa 会补成竖条纹（实测 05#3 / 07#3），改走「纸面平涂」。
+                is_solid = True
+                heavy_ink_flat += 1
+            if is_solid and fill_color is not None:
+                target = m > 127
                 bg_luma = float(fill_color[0]) * 0.299 + float(fill_color[1]) * 0.587 + float(fill_color[2]) * 0.114
-                # 纯白/浅底气泡：连通域补全 CTD 漏检的笔画、顶行/边行汉字、假名(ルビ)与抗锯齿字边，同时保留贴边的气泡黑框线
-                if bg_luma > 155:
-                    dark = (box_gray < int(bg_luma - 38)).astype(np.uint8)
-                    n_lbl, lbls, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
-                    text_ink = np.zeros_like(box_mask)
-                    margin_x = 2
-                    margin_y = 2
-                    for cid in range(1, n_lbl):
-                        cx, cy, cw_c, ch_c, _ = stats[cid]
-                        touches_edge = (cx <= 1 or cy <= 1 or (cx + cw_c) >= bw_box - 1 or (cy + ch_c) >= bh_box - 1)
-                        huge_border = touches_edge and (cw_c > bw_box * 0.50 or ch_c > bh_box * 0.50)
-                        if huge_border:
-                            continue  # 气泡外框或人物头发压边，保留！
-                        comp_mask = (lbls == cid)
-                        # 与 CTD 掩码重叠，或位于气泡安全内区（距边缘 >= 2px）的汉字/假名/标点，全部纳入擦除
-                        in_safe_core = (cx >= margin_x and cy >= margin_y and (cx + cw_c) <= bw_box - margin_x and (cy + ch_c) <= bh_box - margin_y)
-                        overlaps_ctd = np.any(np.logical_and(comp_mask, box_mask > 0))
-                        if overlaps_ctd or in_safe_core:
-                            text_ink[comp_mask] = 255
-                    if text_ink.max() > 0:
-                        k_ink = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-                        text_ink = cv2.dilate(text_ink, k_ink, iterations=1)
-                        box_mask = np.maximum(box_mask, text_ink)
-
-                if box_mask.max() == 0:
-                    continue
-                halo_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-                halo_band = cv2.subtract(cv2.dilate(box_mask, halo_k, iterations=1), box_mask) > 0
-                halo_ink = np.logical_and(halo_band, box_gray.astype(np.float32) < bg_luma - 32.0)
-                target = np.logical_or(box_mask > 127, halo_ink)
-                if inside_bool is not None:
-                    target = np.logical_and(target, inside_bool)
-                    # 残字自检：气泡内仍是孤立的深色墨迹（非描边、非大块人物）补进擦除，避免漏字残影
-                    resid = np.logical_and(box_gray < bg_luma - 38, np.logical_and(inside_bool, ~target)).astype(np.uint8)
-                    if int(resid.sum()) >= 6:
-                        n_res, res_lbl, res_stats, _ = cv2.connectedComponentsWithStats(resid, connectivity=8)
-                        near_edge = cv2.dilate((~inside_bool).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1) > 0
-                        for rid in range(1, n_res):
-                            rx, ry, rw_c, rh_c, ra = res_stats[rid]
-                            if ra < 6 or ra > 0.04 * (bh_box * bw_box):
+                if heavy_ink:
+                    # 重墨框：把「与已有掩码连通」的全部墨迹并入擦除范围，
+                    # 避免粗笔画边缘 / 3D 高光 / 描边残留；孤立图形（徽标、边框）不连通，保持原样。
+                    ink_u8 = (box_gray < (bg_luma - 32.0)).astype(np.uint8)
+                    n_c, lbl_c = cv2.connectedComponents(ink_u8, connectivity=8)
+                    ids = np.unique(lbl_c[mask_bool & (ink_u8 > 0)])
+                    keep_c = np.zeros(n_c, dtype=bool)
+                    if ids.size:
+                        keep_c[ids] = True
+                    target = target | keep_c[lbl_c]
+                else:
+                    # 残字自检：只在「文字带」（原掩码外扩 14px）内补残留的孤立墨迹，
+                    # 不碰文字带外的放射线/人物/网点（它们不是残字）。
+                    ink = self._mask_ink_like(box_gray, bg_luma) > 0
+                    band = cv2.dilate((mask_bool.astype(np.uint8)) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29, 29)), iterations=1) > 0
+                    resid = ink & band & (~target)
+                    if inside_bool is not None:
+                        resid &= inside_bool
+                    if int(resid.sum()) >= 4:
+                        n2, lbl2, st2, _ = cv2.connectedComponentsWithStats(resid.astype(np.uint8), connectivity=8)
+                        extra2 = np.zeros_like(target)
+                        for cid in range(1, n2):
+                            cx, cy, cw, ch, area = st2[cid]
+                            if area < 4 or cw > 0.25 * bw or ch > 0.25 * bh:
                                 continue
-                            if rw_c > bw_box * 0.45 or rh_c > bh_box * 0.45:
+                            if cx <= 1 or cy <= 1 or cx + cw >= bw - 1 or cy + ch >= bh - 1:
                                 continue
-                            comp = res_lbl == rid
-                            if np.any(np.logical_and(comp, near_edge)):
-                                continue
-                            target |= comp
+                            extra2 |= (lbl2 == cid)
+                        if extra2.any():
+                            target = target | extra2
                             residual_repaired += 1
+                if inside_bool is not None:
+                    target &= inside_bool
                 repair_rgba[by1:by2, bx1:bx2, :3][target] = fill_color
                 repair_rgba[by1:by2, bx1:bx2, 3][target] = 255
                 solid_filled += 1
-            else:
-                if box_mask.max() == 0:
-                    # 无掩码的复杂框兜底提取深色墨迹
-                    box_mask = (box_gray < 140).astype(np.uint8) * 255
-                else:
-                    # 混合框（气泡内压边框/头发，如 P5 #2/#3）：CTD 漏检但周围是白底的汉字/假名同样补进掩码，不误伤网点与框线
-                    dark = (box_gray < 130).astype(np.uint8)
-                    n_lbl, lbls, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
-                    near_ctd = cv2.dilate(box_mask, np.ones((15, 15), np.uint8), iterations=1) > 0
-                    ring_k = np.ones((9, 9), np.uint8)
-                    extra_ink = np.zeros_like(box_mask)
-                    for cid in range(1, n_lbl):
-                        cx, cy, cw_c, ch_c, area_c = stats[cid]
-                        if area_c < 8:
-                            continue
-                        if cx < 2 or cy < 2 or (cx + cw_c) > bw_box - 2 or (cy + ch_c) > bh_box - 2:
-                            continue
-                        if cw_c > bw_box * 0.45 or ch_c > bh_box * 0.35:
-                            continue
-                        comp_mask = (lbls == cid)
-                        if np.all(box_mask[comp_mask] > 0):
-                            continue
-                        overlaps_near = np.any(np.logical_and(comp_mask, near_ctd))
-                        if max(cw_c, ch_c) < 7 and not overlaps_near:
-                            continue
-                        comp_u8 = comp_mask.astype(np.uint8)
-                        ring = (cv2.dilate(comp_u8, ring_k, iterations=1) - comp_u8) > 0
-                        ring_vals = box_gray[ring]
-                        if len(ring_vals) > 0 and float(np.mean(ring_vals > 210)) >= 0.72:
-                            extra_ink[comp_mask] = 255
-                    if extra_ink.max() > 0:
-                        box_mask = np.maximum(box_mask, extra_ink)
-                    if inside_bool is not None:
-                        box_mask = np.where(inside_bool, box_mask, 0).astype(np.uint8)
-                if box_mask.max() > 0:
-                    complex_crops.append((bx1, by1, bx2, by2, box_mask))
+                continue
 
-        # 第二遍：只有存在复杂背景（网点/渐变/压人物拟声词）时才懒加载 LaMa
-        if complex_crops:
-            close_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-            dil_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            # 复杂背景（网点/渐变/光晕/压人物）：裁上下文 → 模型修补 → 1px 羽化合成
+            pad = int(min(192, max(int(pad_px), round(0.25 * max(bw, bh)))))
+            cx1 = max(0, bx1 - pad)
+            cy1 = max(0, by1 - pad)
+            cx2 = min(w, bx2 + pad)
+            cy2 = min(h, by2 + pad)
+            crop_rgb = img_rgb[cy1:cy2, cx1:cx2]
+            crop_mask = np.zeros((cy2 - cy1, cx2 - cx1), dtype=np.uint8)
+            crop_mask[by1 - cy1:by2 - cy1, bx1 - cx1:bx2 - cx1] = m
             with self._lock:
-                lama_sess = self._ensure_lama()
-                for bx1, by1, bx2, by2, box_mask in complex_crops:
-                    cx1 = max(0, bx1 - pad_px)
-                    cy1 = max(0, by1 - pad_px)
-                    cx2 = min(w, bx2 + pad_px)
-                    cy2 = min(h, by2 + pad_px)
-
-                    crop_rgb = img_rgb[cy1:cy2, cx1:cx2]
-                    crop_mask = np.zeros((cy2 - cy1, cx2 - cx1), dtype=np.uint8)
-                    # 闭运算填平汉字笔画间孤立缝隙 + 适度外扩，杜绝 LaMa 吸取字边残影涂成黑块
-                    clean_box_mask = cv2.morphologyEx(box_mask, cv2.MORPH_CLOSE, close_k)
-                    clean_box_mask = cv2.dilate(clean_box_mask, dil_k, iterations=1)
-                    crop_mask[by1 - cy1:by2 - cy1, bx1 - cx1:bx2 - cx1] = clean_box_mask
-
-                    if lama_sess is not None:
-                        repaired_crop = self._inpaint_lama_onnx(lama_sess, crop_rgb, crop_mask)
-                        lama_inpainted += 1
-                    else:
-                        repaired_crop = cv2.inpaint(crop_rgb, crop_mask, 5, cv2.INPAINT_TELEA)
-                        fallback_inpainted += 1
-
-                    target = crop_mask > 127
-                    repair_rgba[cy1:cy2, cx1:cx2, :3][target] = repaired_crop[target]
-                    repair_rgba[cy1:cy2, cx1:cx2, 3][target] = 255
+                repaired, tag = self._repair_crop(crop_rgb, crop_mask)
                 self._touch_idle_timer()
+            if tag == "telea":
+                fallback_inpainted += 1
+            else:
+                model_inpainted += 1
+                model_name = tag
+            target_crop = crop_mask > 127
+            alpha = cv2.GaussianBlur(target_crop.astype(np.float32), (3, 3), 0.7)
+            alpha = np.clip(alpha, 0.0, 1.0)[..., None]
+            comp = (repaired.astype(np.float32) * alpha + crop_rgb.astype(np.float32) * (1.0 - alpha))
+            comp = np.clip(comp, 0, 255).astype(np.uint8)
+            dst = repair_rgba[cy1:cy2, cx1:cx2]
+            dst[..., :3][target_crop] = comp[target_crop]
+            dst[..., 3][target_crop] = 255
 
         elapsed_ms = int((time.time() - t0) * 1000)
         return {
             "inpaintDataUrl": encode_rgba_png_data_url(repair_rgba),
             "stats": {
                 "solidFilled": solid_filled,
-                "lamaInpainted": lama_inpainted,
+                "lamaInpainted": model_inpainted,
+                "modelInpainted": model_inpainted,
                 "fallbackInpainted": fallback_inpainted,
+                "modelName": model_name,
                 "shapeClipped": shape_clipped,
+                "maskCompleted": mask_completed,
                 "residualRepaired": residual_repaired,
+                "heavyInkFlat": heavy_ink_flat,
                 "elapsedMs": elapsed_ms,
             },
         }
 
     def _inpaint_lama_onnx(self, sess, crop_rgb: np.ndarray, crop_mask: np.ndarray, size=512):
         ch, cw = crop_rgb.shape[:2]
-        # 等比填充成正方形再缩放到 512x512，防止长条气泡拉扁扭曲网点周期
+        # 旧版通用 LaMa：固定 512 正方（兼容旧权重）。等比填充成正方形防止长条气泡拉扁网点周期。
         side = max(ch, cw)
         pad_top = (side - ch) // 2
         pad_bottom = side - ch - pad_top

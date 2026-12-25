@@ -22,6 +22,12 @@ const FOLD = {
   '､': '、',
 };
 export const PUNCT_CHARS = new Set(Array.from('、。，！？…—―「」『』（）【】〔〕《》〈〉“”‘’：；～・'));
+/** 破折号族：形状严格比对，但可消耗「拖长音额度」 */
+const DASH_CHARS = ['—', '―'];
+
+/** 片假名（不含长音符本身）：用于区分「词内长音符」与「拖长音符号」 */
+const KANA_RE = /[\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9F]/;
+const isKatakana = (ch) => !!ch && ch !== 'ー' && KANA_RE.test(ch);
 
 /** 省略号归一：... / ．．． / …… 统一成若干个「…」（3点=1个，6点=2个） */
 function foldEllipsis(text) {
@@ -40,6 +46,23 @@ export function foldPunct(text) {
   let out = '';
   for (const ch of s) out += FOLD[ch] || ch;
   return out;
+}
+
+/**
+ * 统计「拖长音符号」数量：长音符「ー」且前后都不是片假名时才算拖长音。
+ *  - 「わーい」「だー！」「面白ーい」→ 拖长音，中文可用「—」表达，不算多标点；
+ *  - 「コーヒー」「ラーメン」→ 片假名词内部的词法长音符，不算标点。
+ */
+export function countLongMarks(text) {
+  const s = String(text || '');
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== 'ー') continue;
+    const prev = s[i - 1] || '';
+    const next = s[i + 1] || '';
+    if (!isKatakana(prev) && !isKatakana(next)) n++;
+  }
+  return n;
 }
 
 /** 统计一段文本里的标点清单（折叠后） */
@@ -64,6 +87,18 @@ export function punctuationDiff(original, translated) {
     const d = (b[ch] || 0) - (a[ch] || 0);
     if (d > 0) extra[ch] = d;
     else if (d < 0) missing[ch] = -d;
+  }
+  // 拖长音额度：原文的拖长音符号「ー」允许译文改用破折号表达（「わーい」→「哇—」），
+  // 属于等价翻译，不判为多标点；原文若本来就是破折号（——/―），仍按形状严格比对。
+  let budget = countLongMarks(original);
+  if (budget > 0) {
+    for (const ch of DASH_CHARS) {
+      if (!extra[ch]) continue;
+      const use = Math.min(extra[ch], budget);
+      extra[ch] -= use;
+      budget -= use;
+      if (extra[ch] === 0) delete extra[ch];
+    }
   }
   return { ok: !Object.keys(missing).length && !Object.keys(extra).length, missing, extra };
 }

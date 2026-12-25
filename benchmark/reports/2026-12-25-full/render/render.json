@@ -1,0 +1,80 @@
+{
+  "project": "proj_my2bljoc_66d186",
+  "fontDir": "/workspace/_extract/fonts/基本字体",
+  "fonts": {
+    "FZLanTingHei-DB-GBK": true,
+    "FZLanTingHei-EB-GBK": true,
+    "FZYaSong-M-GBK": true,
+    "FZYaSong-H-GBK": true,
+    "DFPYuanW5-GB": true,
+    "DFPYuanW7-GB": true,
+    "DFPYuanW9-GB": true
+  },
+  "pages": [
+    {
+      "file": "01.jpg",
+      "out": "01.png",
+      "w": 838,
+      "h": 1224,
+      "boxes": 3,
+      "drawn": 3,
+      "overflows": []
+    },
+    {
+      "file": "02.jpg",
+      "out": "02.png",
+      "w": 838,
+      "h": 1224,
+      "boxes": 9,
+      "drawn": 9,
+      "overflows": []
+    },
+    {
+      "file": "03.jpg",
+      "out": "03.png",
+      "w": 838,
+      "h": 1224,
+      "boxes": 6,
+      "drawn": 6,
+      "overflows": []
+    },
+    {
+      "file": "04.jpg",
+      "out": "04.png",
+      "w": 838,
+      "h": 1224,
+      "boxes": 14,
+      "drawn": 14,
+      "overflows": []
+    },
+    {
+      "file": "05.jpg",
+      "out": "05.png",
+      "w": 838,
+      "h": 1224,
+      "boxes": 11,
+      "drawn": 11,
+      "overflows": []
+    },
+    {
+      "file": "06.jpg",
+      "out": "06.png",
+      "w": 838,
+      "h": 1224,
+      "boxes": 10,
+      "drawn": 10,
+      "overflows": []
+    },
+    {
+      "file": "07.jpg",
+      "out": "07.png",
+      "w": 838,
+      "h": 1224,
+      "boxes": 15,
+      "drawn": 15,
+      "overflows": []
+    }
+  ],
+  "overflowTotal": 0,
+  "errors": []
+}

@@ -1,0 +1,1148 @@
+{
+  "settings": {
+    "project": "projects/proj_my109ji1_83376a",
+    "models_dir": "/workspace/work/models-alt",
+    "out": "gallery-test/reports/inpaint-eval",
+    "per_cat": 6,
+    "max_side": 768,
+    "seed": 20261225,
+    "methods": ""
+  },
+  "models": [
+    "solid",
+    "telea",
+    "ns",
+    "lama-manga",
+    "lama-general",
+    "migan"
+  ],
+  "perCategory": {
+    "plain": {
+      "n": 6,
+      "solid": {
+        "psnr": 43.97,
+        "ssim": 0.9722,
+        "sec": 0.01
+      },
+      "telea": {
+        "psnr": 41.96,
+        "ssim": 0.9623,
+        "sec": 0.01
+      },
+      "ns": {
+        "psnr": 43.92,
+        "ssim": 0.9697,
+        "sec": 0.01
+      },
+      "lama-manga": {
+        "psnr": 37.9,
+        "ssim": 0.9577,
+        "sec": 3.35
+      },
+      "lama-general": {
+        "psnr": 39.77,
+        "ssim": 0.9569,
+        "sec": 12.64
+      },
+      "migan": {
+        "psnr": 23.5,
+        "ssim": 0.4266,
+        "sec": 1.6
+      }
+    },
+    "gradient": {
+      "n": 6,
+      "solid": {
+        "psnr": 19.17,
+        "ssim": 0.6149,
+        "sec": 0.01
+      },
+      "telea": {
+        "psnr": 31.83,
+        "ssim": 0.781,
+        "sec": 0.01
+      },
+      "ns": {
+        "psnr": 32.72,
+        "ssim": 0.7843,
+        "sec": 0.01
+      },
+      "lama-manga": {
+        "psnr": 30.89,
+        "ssim": 0.8435,
+        "sec": 2.14
+      },
+      "lama-general": {
+        "psnr": 32.98,
+        "ssim": 0.8537,
+        "sec": 7.43
+      },
+      "migan": {
+        "psnr": 23.93,
+        "ssim": 0.5048,
+        "sec": 1.15
+      }
+    },
+    "screentone": {
+      "n": 6,
+      "solid": {
+        "psnr": 17.01,
+        "ssim": 0.5356,
+        "sec": 0.01
+      },
+      "telea": {
+        "psnr": 17.93,
+        "ssim": 0.5339,
+        "sec": 0.0
+      },
+      "ns": {
+        "psnr": 17.78,
+        "ssim": 0.5301,
+        "sec": 0.0
+      },
+      "lama-manga": {
+        "psnr": 19.95,
+        "ssim": 0.8167,
+        "sec": 2.05
+      },
+      "lama-general": {
+        "psnr": 22.14,
+        "ssim": 0.8574,
+        "sec": 7.22
+      },
+      "migan": {
+        "psnr": 17.6,
+        "ssim": 0.4938,
+        "sec": 1.07
+      }
+    },
+    "lineart": {
+      "n": 6,
+      "solid": {
+        "psnr": 9.07,
+        "ssim": 0.4537,
+        "sec": 0.01
+      },
+      "telea": {
+        "psnr": 12.12,
+        "ssim": 0.487,
+        "sec": 0.02
+      },
+      "ns": {
+        "psnr": 12.12,
+        "ssim": 0.4859,
+        "sec": 0.01
+      },
+      "lama-manga": {
+        "psnr": 17.77,
+        "ssim": 0.7768,
+        "sec": 3.5
+      },
+      "lama-general": {
+        "psnr": 18.37,
+        "ssim": 0.8077,
+        "sec": 13.97
+      },
+      "migan": {
+        "psnr": 15.86,
+        "ssim": 0.5187,
+        "sec": 1.8
+      }
+    }
+  },
+  "overall": {
+    "n": 24,
+    "solid": {
+      "psnr": 22.3,
+      "ssim": 0.6441,
+      "sec": 0.01
+    },
+    "telea": {
+      "psnr": 25.96,
+      "ssim": 0.6911,
+      "sec": 0.01
+    },
+    "ns": {
+      "psnr": 26.63,
+      "ssim": 0.6925,
+      "sec": 0.01
+    },
+    "lama-manga": {
+      "psnr": 26.63,
+      "ssim": 0.8487,
+      "sec": 2.76
+    },
+    "lama-general": {
+      "psnr": 28.31,
+      "ssim": 0.8689,
+      "sec": 10.31
+    },
+    "migan": {
+      "psnr": 20.22,
+      "ssim": 0.486,
+      "sec": 1.4
+    }
+  },
+  "items": [
+    {
+      "id": 0,
+      "cat": "screentone",
+      "source": "real",
+      "page": 0,
+      "x": 576,
+      "y": 448,
+      "methods": {
+        "solid": {
+          "psnr": 16.84,
+          "ssim": 0.6346,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 18.36,
+          "ssim": 0.6599,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 18.39,
+          "ssim": 0.6604,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 19.96,
+          "ssim": 0.807,
+          "sec": 2.07
+        },
+        "lama-general": {
+          "psnr": 21.6,
+          "ssim": 0.8368,
+          "sec": 7.06
+        },
+        "migan": {
+          "psnr": 18.2,
+          "ssim": 0.4755,
+          "sec": 1.08
+        }
+      }
+    },
+    {
+      "id": 1,
+      "cat": "screentone",
+      "source": "real",
+      "page": 0,
+      "x": 512,
+      "y": 384,
+      "methods": {
+        "solid": {
+          "psnr": 13.58,
+          "ssim": 0.4375,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 14.64,
+          "ssim": 0.3958,
+          "sec": 0.0
+        },
+        "ns": {
+          "psnr": 14.81,
+          "ssim": 0.4039,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 15.97,
+          "ssim": 0.683,
+          "sec": 2.07
+        },
+        "lama-general": {
+          "psnr": 18.77,
+          "ssim": 0.7796,
+          "sec": 7.41
+        },
+        "migan": {
+          "psnr": 18.0,
+          "ssim": 0.5606,
+          "sec": 1.15
+        }
+      }
+    },
+    {
+      "id": 2,
+      "cat": "screentone",
+      "source": "real",
+      "page": 2,
+      "x": 192,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 30.49,
+          "ssim": 0.9119,
+          "sec": 0.0
+        },
+        "telea": {
+          "psnr": 30.36,
+          "ssim": 0.8932,
+          "sec": 0.0
+        },
+        "ns": {
+          "psnr": 29.41,
+          "ssim": 0.8788,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 29.76,
+          "ssim": 0.9533,
+          "sec": 2.05
+        },
+        "lama-general": {
+          "psnr": 34.32,
+          "ssim": 0.9665,
+          "sec": 7.19
+        },
+        "migan": {
+          "psnr": 23.09,
+          "ssim": 0.488,
+          "sec": 1.07
+        }
+      }
+    },
+    {
+      "id": 3,
+      "cat": "screentone",
+      "source": "real",
+      "page": 0,
+      "x": 576,
+      "y": 384,
+      "methods": {
+        "solid": {
+          "psnr": 16.7,
+          "ssim": 0.6227,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 18.32,
+          "ssim": 0.6608,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 18.35,
+          "ssim": 0.6579,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 20.11,
+          "ssim": 0.8149,
+          "sec": 2.06
+        },
+        "lama-general": {
+          "psnr": 21.37,
+          "ssim": 0.8416,
+          "sec": 7.22
+        },
+        "migan": {
+          "psnr": 19.22,
+          "ssim": 0.4843,
+          "sec": 1.04
+        }
+      }
+    },
+    {
+      "id": 4,
+      "cat": "screentone",
+      "source": "real",
+      "page": 0,
+      "x": 448,
+      "y": 384,
+      "methods": {
+        "solid": {
+          "psnr": 14.99,
+          "ssim": 0.418,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 15.93,
+          "ssim": 0.4153,
+          "sec": 0.0
+        },
+        "ns": {
+          "psnr": 15.88,
+          "ssim": 0.4007,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 19.52,
+          "ssim": 0.8262,
+          "sec": 2.04
+        },
+        "lama-general": {
+          "psnr": 20.56,
+          "ssim": 0.8517,
+          "sec": 7.22
+        },
+        "migan": {
+          "psnr": 18.12,
+          "ssim": 0.5328,
+          "sec": 1.03
+        }
+      }
+    },
+    {
+      "id": 5,
+      "cat": "screentone",
+      "source": "synthetic",
+      "page": -1,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 9.46,
+          "ssim": 0.1888,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 9.94,
+          "ssim": 0.1784,
+          "sec": 0.0
+        },
+        "ns": {
+          "psnr": 9.83,
+          "ssim": 0.1791,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 14.4,
+          "ssim": 0.8156,
+          "sec": 2.03
+        },
+        "lama-general": {
+          "psnr": 16.24,
+          "ssim": 0.8684,
+          "sec": 7.2
+        },
+        "migan": {
+          "psnr": 8.97,
+          "ssim": 0.4215,
+          "sec": 1.05
+        }
+      }
+    },
+    {
+      "id": 6,
+      "cat": "lineart",
+      "source": "real",
+      "page": 2,
+      "x": 448,
+      "y": 384,
+      "methods": {
+        "solid": {
+          "psnr": 15.52,
+          "ssim": 0.6729,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 16.68,
+          "ssim": 0.5968,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 16.61,
+          "ssim": 0.5906,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 20.99,
+          "ssim": 0.8168,
+          "sec": 2.04
+        },
+        "lama-general": {
+          "psnr": 22.7,
+          "ssim": 0.8503,
+          "sec": 7.16
+        },
+        "migan": {
+          "psnr": 19.36,
+          "ssim": 0.4892,
+          "sec": 1.05
+        }
+      }
+    },
+    {
+      "id": 7,
+      "cat": "lineart",
+      "source": "real",
+      "page": 2,
+      "x": 64,
+      "y": 576,
+      "methods": {
+        "solid": {
+          "psnr": 4.77,
+          "ssim": 0.3424,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 11.5,
+          "ssim": 0.4673,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 11.48,
+          "ssim": 0.4818,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 19.43,
+          "ssim": 0.7798,
+          "sec": 2.05
+        },
+        "lama-general": {
+          "psnr": 18.17,
+          "ssim": 0.7789,
+          "sec": 7.22
+        },
+        "migan": {
+          "psnr": 15.83,
+          "ssim": 0.5431,
+          "sec": 1.04
+        }
+      }
+    },
+    {
+      "id": 8,
+      "cat": "lineart",
+      "source": "real",
+      "page": 4,
+      "x": 576,
+      "y": 704,
+      "methods": {
+        "solid": {
+          "psnr": 8.66,
+          "ssim": 0.4574,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 12.99,
+          "ssim": 0.5307,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 12.76,
+          "ssim": 0.5283,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 15.52,
+          "ssim": 0.6771,
+          "sec": 2.03
+        },
+        "lama-general": {
+          "psnr": 17.07,
+          "ssim": 0.7345,
+          "sec": 7.33
+        },
+        "migan": {
+          "psnr": 15.87,
+          "ssim": 0.4486,
+          "sec": 1.06
+        }
+      }
+    },
+    {
+      "id": 9,
+      "cat": "lineart",
+      "source": "real",
+      "page": 2,
+      "x": 256,
+      "y": 768,
+      "methods": {
+        "solid": {
+          "psnr": 8.41,
+          "ssim": 0.3077,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 11.57,
+          "ssim": 0.4508,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 11.61,
+          "ssim": 0.4473,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 17.13,
+          "ssim": 0.7784,
+          "sec": 2.12
+        },
+        "lama-general": {
+          "psnr": 17.44,
+          "ssim": 0.8083,
+          "sec": 21.26
+        },
+        "migan": {
+          "psnr": 14.92,
+          "ssim": 0.5255,
+          "sec": 3.41
+        }
+      }
+    },
+    {
+      "id": 10,
+      "cat": "lineart",
+      "source": "real",
+      "page": 0,
+      "x": 384,
+      "y": 640,
+      "methods": {
+        "solid": {
+          "psnr": 9.74,
+          "ssim": 0.4624,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 11.38,
+          "ssim": 0.4709,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 11.71,
+          "ssim": 0.4708,
+          "sec": 0.04
+        },
+        "lama-manga": {
+          "psnr": 17.21,
+          "ssim": 0.8133,
+          "sec": 6.65
+        },
+        "lama-general": {
+          "psnr": 17.27,
+          "ssim": 0.8254,
+          "sec": 22.38
+        },
+        "migan": {
+          "psnr": 15.94,
+          "ssim": 0.5456,
+          "sec": 3.17
+        }
+      }
+    },
+    {
+      "id": 11,
+      "cat": "lineart",
+      "source": "synthetic",
+      "page": -1,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 7.32,
+          "ssim": 0.4793,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 8.6,
+          "ssim": 0.4057,
+          "sec": 0.06
+        },
+        "ns": {
+          "psnr": 8.52,
+          "ssim": 0.3964,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 16.35,
+          "ssim": 0.7957,
+          "sec": 6.14
+        },
+        "lama-general": {
+          "psnr": 17.57,
+          "ssim": 0.8485,
+          "sec": 18.45
+        },
+        "migan": {
+          "psnr": 13.25,
+          "ssim": 0.5602,
+          "sec": 1.07
+        }
+      }
+    },
+    {
+      "id": 12,
+      "cat": "plain",
+      "source": "real",
+      "page": 0,
+      "x": 128,
+      "y": 384,
+      "methods": {
+        "solid": {
+          "psnr": 35.63,
+          "ssim": 0.9446,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 37.87,
+          "ssim": 0.9455,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 38.04,
+          "ssim": 0.9475,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 38.37,
+          "ssim": 0.9562,
+          "sec": 2.15
+        },
+        "lama-general": {
+          "psnr": 41.3,
+          "ssim": 0.963,
+          "sec": 7.17
+        },
+        "migan": {
+          "psnr": 24.13,
+          "ssim": 0.4715,
+          "sec": 1.06
+        }
+      }
+    },
+    {
+      "id": 13,
+      "cat": "plain",
+      "source": "synthetic",
+      "page": -1,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 45.62,
+          "ssim": 0.9776,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 42.55,
+          "ssim": 0.9646,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 45.16,
+          "ssim": 0.974,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 37.72,
+          "ssim": 0.956,
+          "sec": 2.79
+        },
+        "lama-general": {
+          "psnr": 36.87,
+          "ssim": 0.9454,
+          "sec": 7.79
+        },
+        "migan": {
+          "psnr": 23.74,
+          "ssim": 0.4394,
+          "sec": 1.08
+        }
+      }
+    },
+    {
+      "id": 14,
+      "cat": "plain",
+      "source": "synthetic",
+      "page": -2,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 45.61,
+          "ssim": 0.9774,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 42.63,
+          "ssim": 0.9655,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 45.25,
+          "ssim": 0.9743,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 37.94,
+          "ssim": 0.9583,
+          "sec": 2.2
+        },
+        "lama-general": {
+          "psnr": 40.73,
+          "ssim": 0.961,
+          "sec": 7.14
+        },
+        "migan": {
+          "psnr": 24.09,
+          "ssim": 0.4589,
+          "sec": 1.04
+        }
+      }
+    },
+    {
+      "id": 15,
+      "cat": "plain",
+      "source": "synthetic",
+      "page": -3,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 45.62,
+          "ssim": 0.9778,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 43.11,
+          "ssim": 0.9661,
+          "sec": 0.0
+        },
+        "ns": {
+          "psnr": 44.95,
+          "ssim": 0.9737,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 38.07,
+          "ssim": 0.9595,
+          "sec": 2.08
+        },
+        "lama-general": {
+          "psnr": 40.28,
+          "ssim": 0.9555,
+          "sec": 7.95
+        },
+        "migan": {
+          "psnr": 22.23,
+          "ssim": 0.3265,
+          "sec": 2.11
+        }
+      }
+    },
+    {
+      "id": 16,
+      "cat": "plain",
+      "source": "synthetic",
+      "page": -4,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 45.67,
+          "ssim": 0.9778,
+          "sec": 0.04
+        },
+        "telea": {
+          "psnr": 42.54,
+          "ssim": 0.966,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 45.08,
+          "ssim": 0.9745,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 37.6,
+          "ssim": 0.959,
+          "sec": 5.33
+        },
+        "lama-general": {
+          "psnr": 41.07,
+          "ssim": 0.9627,
+          "sec": 25.06
+        },
+        "migan": {
+          "psnr": 23.83,
+          "ssim": 0.4523,
+          "sec": 3.21
+        }
+      }
+    },
+    {
+      "id": 17,
+      "cat": "plain",
+      "source": "synthetic",
+      "page": -5,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 45.66,
+          "ssim": 0.978,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 43.09,
+          "ssim": 0.9662,
+          "sec": 0.03
+        },
+        "ns": {
+          "psnr": 45.04,
+          "ssim": 0.9741,
+          "sec": 0.06
+        },
+        "lama-manga": {
+          "psnr": 37.7,
+          "ssim": 0.9572,
+          "sec": 5.52
+        },
+        "lama-general": {
+          "psnr": 38.35,
+          "ssim": 0.954,
+          "sec": 20.72
+        },
+        "migan": {
+          "psnr": 22.97,
+          "ssim": 0.411,
+          "sec": 1.1
+        }
+      }
+    },
+    {
+      "id": 18,
+      "cat": "gradient",
+      "source": "synthetic",
+      "page": -1,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 19.86,
+          "ssim": 0.7552,
+          "sec": 0.0
+        },
+        "telea": {
+          "psnr": 39.15,
+          "ssim": 0.9482,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 40.65,
+          "ssim": 0.9538,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 38.66,
+          "ssim": 0.9428,
+          "sec": 2.09
+        },
+        "lama-general": {
+          "psnr": 41.85,
+          "ssim": 0.9487,
+          "sec": 7.36
+        },
+        "migan": {
+          "psnr": 27.41,
+          "ssim": 0.5785,
+          "sec": 1.29
+        }
+      }
+    },
+    {
+      "id": 19,
+      "cat": "gradient",
+      "source": "synthetic",
+      "page": -2,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 13.08,
+          "ssim": 0.2563,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 17.3,
+          "ssim": 0.4224,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 17.08,
+          "ssim": 0.418,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 17.86,
+          "ssim": 0.6116,
+          "sec": 2.25
+        },
+        "lama-general": {
+          "psnr": 18.67,
+          "ssim": 0.6734,
+          "sec": 7.32
+        },
+        "migan": {
+          "psnr": 17.87,
+          "ssim": 0.4167,
+          "sec": 1.07
+        }
+      }
+    },
+    {
+      "id": 20,
+      "cat": "gradient",
+      "source": "synthetic",
+      "page": -3,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 20.72,
+          "ssim": 0.7444,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 39.3,
+          "ssim": 0.9433,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 40.08,
+          "ssim": 0.9475,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 36.61,
+          "ssim": 0.9376,
+          "sec": 2.07
+        },
+        "lama-general": {
+          "psnr": 34.58,
+          "ssim": 0.9276,
+          "sec": 7.29
+        },
+        "migan": {
+          "psnr": 26.79,
+          "ssim": 0.5373,
+          "sec": 1.06
+        }
+      }
+    },
+    {
+      "id": 21,
+      "cat": "gradient",
+      "source": "synthetic",
+      "page": -4,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 25.25,
+          "ssim": 0.8634,
+          "sec": 0.0
+        },
+        "telea": {
+          "psnr": 38.69,
+          "ssim": 0.9453,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 40.24,
+          "ssim": 0.9543,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 37.49,
+          "ssim": 0.9386,
+          "sec": 2.06
+        },
+        "lama-general": {
+          "psnr": 41.93,
+          "ssim": 0.9489,
+          "sec": 7.73
+        },
+        "migan": {
+          "psnr": 26.77,
+          "ssim": 0.5657,
+          "sec": 1.06
+        }
+      }
+    },
+    {
+      "id": 22,
+      "cat": "gradient",
+      "source": "synthetic",
+      "page": -5,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 13.09,
+          "ssim": 0.2605,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 17.83,
+          "ssim": 0.4815,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 17.8,
+          "ssim": 0.4779,
+          "sec": 0.0
+        },
+        "lama-manga": {
+          "psnr": 18.5,
+          "ssim": 0.6911,
+          "sec": 2.14
+        },
+        "lama-general": {
+          "psnr": 18.78,
+          "ssim": 0.674,
+          "sec": 7.7
+        },
+        "migan": {
+          "psnr": 18.14,
+          "ssim": 0.3901,
+          "sec": 1.28
+        }
+      }
+    },
+    {
+      "id": 23,
+      "cat": "gradient",
+      "source": "synthetic",
+      "page": -6,
+      "x": 0,
+      "y": 0,
+      "methods": {
+        "solid": {
+          "psnr": 23.0,
+          "ssim": 0.8096,
+          "sec": 0.01
+        },
+        "telea": {
+          "psnr": 38.7,
+          "ssim": 0.9454,
+          "sec": 0.01
+        },
+        "ns": {
+          "psnr": 40.48,
+          "ssim": 0.9546,
+          "sec": 0.01
+        },
+        "lama-manga": {
+          "psnr": 36.23,
+          "ssim": 0.9395,
+          "sec": 2.23
+        },
+        "lama-general": {
+          "psnr": 42.05,
+          "ssim": 0.9493,
+          "sec": 7.21
+        },
+        "migan": {
+          "psnr": 26.63,
+          "ssim": 0.5407,
+          "sec": 1.11
+        }
+      }
+    }
+  ]
+}

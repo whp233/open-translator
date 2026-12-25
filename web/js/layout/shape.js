@@ -133,11 +133,22 @@ export function layoutInShape({
       cap: H,
     }));
     // 列数固定代价 + 块内空置率（越贴合越好）+ 断行代价
-    const cost = n * 0.12 + fill * 1.6 + (res.cost || 0) * 0.25;
+    // + 文字块胖瘦比与气泡可用区胖瘦比的一致性（避免胖气泡里的文本被压成瘦长单列）
+    // + 孤字列惩罚（最后一列只剩一个字时不好看）
+    const usedCols = res.lines.length;
+    const availMain = vertical ? (profile.h || 0) : (profile.w || 0);
+    const blockRatio = (usedCols * lineStep) / Math.max(1, H);
+    const availRatio = perpW / Math.max(1, availMain);
+    const ratioPenalty = availRatio > 0 && blockRatio > 0
+      ? Math.abs(Math.log(blockRatio / availRatio)) * 0.8
+      : 0;
+    const orphan = usedCols > 1 && res.lines[usedCols - 1].length === 1 ? 1.2 : 0;
+    const cost = usedCols * 0.12 + fill * 1.6 + (res.cost || 0) * 0.25 + ratioPenalty + orphan;
     const cand = { cols, n, valid: true, fill, cost, charStep, lineStep };
-    if (!best || n < best.n || (n === best.n && cand.cost < best.cost)) best = cand;
-    // 少列且已经贴合（空置 < 35%）就不必再试更多列
-    if (n >= 2 && fill < 0.35) break;
+    // 按代价择优：不再"永远取最少列"（旧逻辑 n < best.n 会让胖气泡里的短文本挤成瘦长单列）
+    if (!best || cand.cost < best.cost) best = cand;
+    // 只有在气泡已经放不下更多列时才提前结束（填充率不再作为终止条件）
+    if (n >= 2 && n * lineStep >= perpW - lineStep) break;
   }
 
   if (!best) return { ...empty, valid: false };
