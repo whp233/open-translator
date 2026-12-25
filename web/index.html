@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="light dark" />
   <title>Open Translator — 漫画汉化工作台</title>
   <link rel="stylesheet" href="/styles.css" />
+  <!-- FilmRol 主题覆盖层（外部补丁 v4）：删掉这一行即可回滚，不改任何 DOM ID -->
+  <link rel="stylesheet" href="/styles-filmrol-patch.css" />
 </head>
 <body>
   <a class="skip-link" href="#mainStage">跳到画布工作区</a>
@@ -46,6 +48,9 @@
       <button id="saveProjectBtn" class="status-pill save-pill" data-state="saved" title="自动保存；Ctrl+S 立即保存">
         <span class="dot"></span><span class="label">已保存</span>
       </button>
+      <a id="remoteOpsBtn" class="status-pill" href="/remote-ops.html" target="_blank" rel="noopener" title="启动遥看与自动汉化控制台（新标签打开）">
+        <span class="dot"></span><span class="label">遥看</span>
+      </a>
       <span class="vdivider" aria-hidden="true"></span>
       <div class="split-btn">
         <button id="runAllBtn" class="primary" data-icon="play" title="从本页尚未完成的步骤开始依次执行">处理本页</button>

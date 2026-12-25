@@ -1,0 +1,47 @@
+{
+  "meta": {
+    "name": "open-translator filmrol tokens",
+    "version": "2.0.0",
+    "contract": "FilmRo\\l Minimal Gallery / warm paper canvas / hairline borders / zero-slop density"
+  },
+  "colors": {
+    "light": {
+      "bg": "#f6f5f1",
+      "panel": "#ffffff",
+      "raised": "#efede7",
+      "hover": "#e7e4dc",
+      "stage": "#eae8e1",
+      "border": "rgba(23, 23, 23, 0.09)",
+      "borderStrong": "rgba(23, 23, 23, 0.16)",
+      "text": "#171717",
+      "muted": "#76746c",
+      "accent": "#171717",
+      "accentHover": "#2d2d2a",
+      "accentSoft": "#f7ece4",
+      "onAccent": "#ffffff",
+      "pending": "#a19f96",
+      "draft": "#b06e14",
+      "proofread": "#1f7446",
+      "question": "#c15e32"
+    },
+    "dark": {
+      "bg": "#111110",
+      "panel": "#1a1a18",
+      "raised": "#242320",
+      "hover": "#2d2c28",
+      "stage": "#0a0a09",
+      "border": "rgba(255, 255, 255, 0.09)",
+      "borderStrong": "rgba(255, 255, 255, 0.18)",
+      "text": "#f3f2ee",
+      "muted": "#9c9a92",
+      "accent": "#f3f2ee",
+      "accentHover": "#dedcd5",
+      "accentSoft": "rgba(217, 119, 71, 0.18)",
+      "onAccent": "#141413",
+      "pending": "#6e6c64",
+      "draft": "#ebb867",
+      "proofread": "#63d398",
+      "question": "#ee976e"
+    }
+  }
+}

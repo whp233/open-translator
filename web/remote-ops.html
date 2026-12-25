@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open Translator · 启动遥看与自动汉化控制台</title>
+  <style>
+    :root {
+      --bg: #f6f5f1;
+      --surface: #ffffff;
+      --soft: #efede7;
+      --line: rgba(23, 23, 23, 0.09);
+      --line-strong: rgba(23, 23, 23, 0.16);
+      --ink: #171717;
+      --muted: #76746c;
+      --subtle: #a19f96;
+      --sage-bg: #e7f3ec;
+      --sage: #1f7446;
+      --peach-bg: #f7ece4;
+      --peach: #c15e32;
+      --warn-bg: #fbf1df;
+      --warn: #b06e14;
+      --font-sans: "Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Consolas, monospace;
+    }
+    [data-theme="dark"] {
+      --bg: #111110;
+      --surface: #1a1a18;
+      --soft: #242320;
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.18);
+      --ink: #f3f2ee;
+      --muted: #9c9a92;
+      --subtle: #6e6c64;
+      --sage-bg: rgba(46, 184, 114, 0.16);
+      --sage: #63d398;
+      --peach-bg: rgba(217, 119, 71, 0.18);
+      --peach: #ee976e;
+      --warn-bg: rgba(224, 159, 62, 0.16);
+      --warn: #ebb867;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, select, input { font-family: inherit; }
+    button { cursor: pointer; border: none; background: none; color: inherit; }
+    header {
+      position: sticky; top: 0; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 22px;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { font-size: 19px; letter-spacing: -0.04em; }
+    .brand span { color: var(--muted); font-weight: 400; }
+    .brand i { font-style: normal; font-family: var(--font-mono); color: var(--subtle); font-size: 14px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 12px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--surface);
+      font-family: var(--font-mono); font-size: 11px; color: var(--muted);
+      text-decoration: none;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--subtle); }
+    .dot.ok { background: var(--sage); }
+    .dot.warn { background: var(--peach); }
+    main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 18px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 780px) { .grid-4 { grid-template-columns: repeat(2, 1fr); } }
+    .card {
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: 20px; padding: 18px 20px;
+    }
+    .eyebrow {
+      font-family: var(--font-mono); font-size: 10px;
+      letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted);
+    }
+    .stat { font-size: 18px; font-weight: 700; margin-top: 6px; }
+    .sub { font-family: var(--font-mono); font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    .card-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn {
+      padding: 9px 16px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--line); background: var(--soft); color: var(--ink);
+    }
+    .btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .btn.danger { background: var(--peach-bg); color: var(--peach); border-color: transparent; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .opts { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+    .opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    .note {
+      font-size: 11px; color: var(--muted); background: var(--soft);
+      border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; margin-bottom: 14px;
+      line-height: 1.6;
+    }
+    .proj-row { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+    select {
+      padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line-strong);
+      background: var(--surface); color: var(--ink); font-size: 12px; max-width: 340px;
+    }
+    .stages { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 16px; }
+    @media (max-width: 720px) { .stages { grid-template-columns: repeat(3, 1fr); } }
+    .stage {
+      padding: 10px 8px; border-radius: 12px; text-align: center;
+      border: 1px solid var(--line); background: var(--bg);
+      font-family: var(--font-mono); font-size: 11px; color: var(--muted);
+    }
+    .stage.active { background: var(--peach-bg); color: var(--peach); border-color: transparent; font-weight: 600; }
+    .stage.done { background: var(--sage-bg); color: var(--sage); border-color: transparent; }
+    .page-list { display: grid; gap: 8px; }
+    .page-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 14px; border-radius: 12px; background: var(--bg);
+      font-family: var(--font-mono); font-size: 12px;
+    }
+    .page-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 10px; background: var(--soft); color: var(--muted); }
+    .badge.ok { background: var(--sage-bg); color: var(--sage); }
+    .badge.run { background: var(--peach-bg); color: var(--peach); }
+    .badge.err { background: var(--warn-bg); color: var(--warn); }
+    .logs { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .log-row {
+      display: flex; justify-content: space-between; gap: 12px;
+      padding: 6px 10px; border-radius: 8px; background: var(--bg); color: var(--muted);
+    }
+    .log-row b { color: var(--ink); }
+    .log-row .ok { color: var(--sage); }
+    .log-row .warn { color: var(--warn); }
+    .log-row .err { color: var(--peach); }
+    .empty { color: var(--subtle); font-size: 12px; padding: 10px 2px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><b>Open</b><span>Trans</span> <i>\ OPS</i></div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span class="pill" id="connMode"><span class="dot ok" id="connDot"></span><span id="connText">DEMO</span></span>
+      <button class="pill" id="themeBtn" type="button">明暗</button>
+      <a class="pill" href="/" id="backBtn" title="回到主工作台">工作台</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- 启动遥看四格 -->
+    <section class="grid-4" aria-label="启动遥看状态">
+      <div class="card">
+        <div class="eyebrow">PC Node</div>
+        <div class="stat" id="stPc">就绪</div>
+        <div class="sub" id="stPcSub">127.0.0.1:3210</div>
+      </div>
+      <div class="card">
+        <div class="eyebrow">Phone / Worker</div>
+        <div class="stat" id="stNode">LAN 在线</div>
+        <div class="sub" id="stNodeSub">Snapdragon 7+ Gen 3</div>
+      </div>
+      <div class="card">
+        <div class="eyebrow">Models</div>
+        <div class="stat" id="stModels">已就绪</div>
+        <div class="sub" id="stModelsSub">CTD 95MB · LaMa 200MB</div>
+      </div>
+      <div class="card">
+        <div class="eyebrow">Auto Gate</div>
+        <div class="stat" id="stGate">可启动</div>
+        <div class="sub" id="stGateSub">0 缺失项</div>
+      </div>
+    </section>
+
+    <!-- 自动汉化流水线 -->
+    <section class="card" aria-label="自动汉化流水线">
+      <div class="card-head">
+        <div>
+          <div class="eyebrow">Auto Pipeline · 6 Stages</div>
+          <div class="card-title">自动汉化任务（阶段跟踪）</div>
+        </div>
+        <div class="controls">
+          <button class="btn primary" id="startBtn" type="button">启动任务</button>
+          <button class="btn" id="pauseBtn" type="button" disabled>暂停</button>
+          <button class="btn danger" id="cancelBtn" type="button" disabled>取消</button>
+        </div>
+      </div>
+
+      <div class="note" id="scopeNote">
+        本控制台只做「遥看 + 任务状态」：它记录主工作台各阶段（切框 / OCR / 翻译 / 修图 / 排版 / 复核）的上报，
+        <b>不调度算力节点，也不代替主工作台执行流水线</b>——真正的处理仍在主工作台触发，这里看进度与日志。
+      </div>
+
+      <div class="proj-row" id="projRow">
+        <select id="projSelect" title="选择工程"></select>
+        <button class="btn" id="loadPagesBtn" type="button">载入页面</button>
+      </div>
+
+      <div class="opts">
+        <label><input type="checkbox" id="optQuality" checked /> 质量优先全自动修图</label>
+        <label><input type="checkbox" id="optLlm" checked /> LLM 语义排版导演（v3）</label>
+        <label><input type="checkbox" id="optSkip" checked /> 跳过无变化页</label>
+      </div>
+
+      <div class="stages" id="stagesBar"></div>
+      <div class="page-list" id="pageList"></div>
+    </section>
+
+    <!-- 实时监控日志 -->
+    <section class="card" aria-label="实时监控日志">
+      <div class="card-head">
+        <div>
+          <div class="eyebrow">Telemetry Stream</div>
+          <div class="card-title">实时监控日志</div>
+        </div>
+        <button class="btn" id="clearBtn" type="button">清空</button>
+      </div>
+      <div class="logs" id="logList"></div>
+    </section>
+  </main>
+
+  <script>
+    const STAGES = ['detect', 'ocr', 'translate', 'inpaint', 'typeset', 'audit'];
+    const $ = id => document.getElementById(id);
+
+    // 服务端字段（页 id、日志文案）会进 innerHTML，必须转义
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+
+    const state = {
+      live: false,
+      running: false,
+      paused: false,
+      timer: null,
+      projectId: '',
+      pages: [],
+      logs: [],
+      pIdx: 0,
+      sIdx: 0,
+    };
+
+    function renderStages(activeStage, doneAll) {
+      const idx = activeStage ? STAGES.indexOf(activeStage) : -1;
+      $('stagesBar').innerHTML = STAGES.map((st, i) => {
+        const cls = doneAll || (idx > i) ? 'done' : (idx === i ? 'active' : '');
+        return '<div class="stage ' + cls + '">' + (i + 1) + '. ' + esc(st) + '</div>';
+      }).join('');
+    }
+
+    function renderPages() {
+      if (!state.pages.length) {
+        $('pageList').innerHTML = '<div class="empty">暂无页面：先在主工作台导入漫画页，或在这里选择工程后点「载入页面」。</div>';
+        return;
+      }
+      $('pageList').innerHTML = state.pages.map((p) => {
+        const bCls = p.status === 'done' ? 'ok' : p.status === 'running' ? 'run' : p.status === 'failed' ? 'err' : '';
+        const text = p.status === 'done' ? '完成' : p.status === 'running' ? (p.stage || '处理中')
+          : p.status === 'skipped' ? '已取消' : p.status === 'failed' ? '失败' : '待处理';
+        return '<div class="page-row"><span class="name" title="' + esc(p.id) + '">' + esc(p.id) + '</span>'
+          + '<span>' + (p.ms ? p.ms + 'ms' : '—') + '</span>'
+          + '<span class="badge ' + bCls + '">' + esc(text) + '</span></div>';
+      }).join('');
+    }
+
+    function renderLogs() {
+      if (!state.logs.length) {
+        $('logList').innerHTML = '<div class="empty">暂无日志。</div>';
+        return;
+      }
+      $('logList').innerHTML = state.logs.map((l) =>
+        '<div class="log-row"><span><b>[' + esc(l.scope) + ']</b> ' + esc(l.msg) + '</span><span class="' + esc(l.level) + '">' + esc(l.ts) + '</span></div>'
+      ).join('');
+    }
+
+    function addLog(level, scope, msg) {
+      state.logs.unshift({
+        level, scope, msg,
+        ts: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      });
+      if (state.logs.length > 60) state.logs.length = 60;
+      renderLogs();
+    }
+
+    function setButtons() {
+      $('startBtn').disabled = state.running;
+      $('pauseBtn').disabled = !state.running;
+      $('pauseBtn').textContent = state.paused ? '继续' : '暂停';
+      $('cancelBtn').disabled = !state.running;
+    }
+
+    function applyServerSnapshot(snap) {
+      if (!snap) return;
+      $('stPc').textContent = snap.startup.pcServer.ok ? '就绪' : '异常';
+      $('stPcSub').textContent = snap.startup.pcServer.detail;
+      const nodeOk = snap.startup.phoneNode.ok || snap.startup.workerNode.ok;
+      $('stNode').textContent = nodeOk ? '在线' : '离线';
+      $('stNodeSub').textContent = snap.startup.phoneNode.ok ? snap.startup.phoneNode.detail : snap.startup.workerNode.detail;
+      $('stModels').textContent = snap.startup.models.ready ? '已就绪' : '缺模型';
+      $('stGate').textContent = snap.readiness.ready ? '可启动' : '待就绪';
+      $('stGateSub').textContent = snap.readiness.ready ? '0 缺失项' : '缺: ' + snap.readiness.missing.join(', ');
+
+      if (snap.job) {
+        state.running = snap.job.status === 'running' || snap.job.status === 'paused';
+        state.paused = snap.job.status === 'paused';
+        state.projectId = snap.job.projectId || state.projectId;
+        state.pages = snap.job.pages.map((p) => ({
+          id: p.pageId,
+          status: p.status,
+          stage: p.currentStage,
+          ms: Object.values(p.stageMs || {}).reduce((a, b) => a + b, 0),
+        }));
+        const cur = snap.job.pages.find((p) => p.status === 'running');
+        renderStages(cur?.currentStage || null, snap.job.status === 'completed');
+        renderPages();
+        setButtons();
+      }
+
+      if (Array.isArray(snap.logs)) {
+        state.logs = snap.logs.map((l) => ({
+          level: l.level, scope: l.scope, msg: l.message,
+          ts: new Date(l.ts).toLocaleTimeString('zh-CN', { hour12: false }),
+        }));
+        renderLogs();
+      }
+    }
+
+    async function loadProjects() {
+      const res = await fetch('/api/projects', { cache: 'no-store' });
+      const data = await res.json();
+      const list = data.projects || [];
+      $('projSelect').innerHTML = list.length
+        ? list.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name || p.id) + '（' + (p.pageCount || 0) + ' 页）</option>').join('')
+        : '<option value="">（暂无工程）</option>';
+      return list;
+    }
+
+    async function loadPages() {
+      const pid = $('projSelect').value;
+      if (!pid) { addLog('warn', 'ops', '没有可用工程，请先在主工作台新建/导入'); return; }
+      const res = await fetch('/api/projects/' + encodeURIComponent(pid), { cache: 'no-store' });
+      const data = await res.json();
+      const pages = (data.project?.pages || []).map((p) => ({
+        id: p.id,
+        label: p.originalFilename || p.rawFile || p.id,
+        status: 'pending',
+        stage: null,
+        ms: 0,
+      }));
+      state.projectId = pid;
+      state.pages = pages;
+      renderPages();
+      addLog('info', 'ops', '已载入工程 ' + pid + '，共 ' + pages.length + ' 页');
+    }
+
+    async function tryConnectLive() {
+      if (!location.protocol.startsWith('http')) return;
+      try {
+        const res = await fetch('/api/ops/snapshot', { cache: 'no-store' });
+        if (!res.ok) return;
+        const snap = await res.json();
+        state.live = true;
+        $('connText').textContent = 'LIVE SSE';
+        applyServerSnapshot(snap);
+        const es = new EventSource('/api/ops/stream');
+        const refresh = () => fetch('/api/ops/snapshot').then((r) => r.json()).then(applyServerSnapshot);
+        es.addEventListener('snapshot', (e) => applyServerSnapshot(JSON.parse(e.data)));
+        es.addEventListener('log', refresh);
+        es.addEventListener('job', refresh);
+        await loadProjects().catch(() => {});
+        // LIVE 模式：自动载入第一个工程的真实页面（否则页面列表还是演示数据）
+        if ($('projSelect').value) {
+          await loadPages().catch(() => {});
+        }
+      } catch (_) {
+        // 保持演示模式
+      }
+    }
+
+    function tickDemo() {
+      if (!state.running || state.paused) return;
+      const p = state.pages[state.pIdx];
+      if (!p) {
+        state.running = false;
+        clearInterval(state.timer);
+        renderStages(null, true);
+        addLog('ok', 'auto', '全部页面处理完成（演示模式）');
+        setButtons();
+        return;
+      }
+      const st = STAGES[state.sIdx];
+      const dt = 180 + Math.floor(Math.random() * 260);
+      p.status = 'running';
+      p.stage = st;
+      p.ms += dt;
+      renderStages(st, false);
+      addLog('ok', st, p.id + ' ' + st + ' (' + dt + 'ms)');
+      if (st === 'audit') {
+        p.status = 'done';
+        state.pIdx += 1;
+        state.sIdx = 0;
+      } else {
+        state.sIdx += 1;
+      }
+      renderPages();
+    }
+
+    $('loadPagesBtn').addEventListener('click', async () => {
+      try { await loadPages(); } catch (err) { addLog('err', 'ops', '载入页面失败: ' + err.message); }
+    });
+
+    $('startBtn').addEventListener('click', async () => {
+      if (state.live) {
+        if (!state.pages.length) { addLog('warn', 'ops', '请先选择工程并点「载入页面」'); return; }
+        const res = await fetch('/api/ops/job/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: state.projectId || 'current',
+            pages: state.pages.map((p) => p.id),
+            options: {
+              qualityFirstInpaint: $('optQuality').checked,
+              useLlmLayoutDirector: $('optLlm').checked,
+              skipUnchanged: $('optSkip').checked,
+            },
+          }),
+        });
+        const data = await res.json();
+        if (!data.ok) { addLog('err', 'ops', '启动失败: ' + (data.error || '未知错误')); return; }
+        state.running = true;
+        state.paused = false;
+        setButtons();
+        // 启动后回读一次完整快照（startup/readiness/logs 都在快照里）
+        const snap2 = await fetch('/api/ops/snapshot', { cache: 'no-store' }).then((r) => r.json());
+        applyServerSnapshot(snap2);
+        return;
+      }
+      state.running = true;
+      state.paused = false;
+      state.pIdx = 0;
+      state.sIdx = 0;
+      state.pages.forEach((p) => { p.status = 'pending'; p.stage = null; p.ms = 0; });
+      addLog('info', 'auto', '启动本地模拟队列（' + state.pages.length + ' 页）');
+      setButtons();
+      renderPages();
+      clearInterval(state.timer);
+      state.timer = setInterval(tickDemo, 420);
+    });
+
+    $('pauseBtn').addEventListener('click', async () => {
+      if (state.live) {
+        await fetch(state.paused ? '/api/ops/job/resume' : '/api/ops/job/pause', { method: 'POST' });
+        return;
+      }
+      state.paused = !state.paused;
+      addLog('warn', 'auto', state.paused ? '已暂停队列' : '已恢复队列');
+      setButtons();
+    });
+
+    $('cancelBtn').addEventListener('click', async () => {
+      if (state.live) {
+        await fetch('/api/ops/job/cancel', { method: 'POST' });
+        return;
+      }
+      clearInterval(state.timer);
+      state.running = false;
+      state.paused = false;
+      state.pages.forEach((p) => { if (p.status !== 'done') p.status = 'skipped'; });
+      addLog('warn', 'auto', '已取消队列');
+      renderPages();
+      setButtons();
+    });
+
+    $('clearBtn').addEventListener('click', () => {
+      state.logs = [];
+      renderLogs();
+    });
+
+    $('themeBtn').addEventListener('click', () => {
+      const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      document.documentElement.setAttribute('data-theme', dark ? '' : 'dark');
+    });
+
+    // 演示模式初始页面
+    state.pages = [
+      { id: '01.jpg', status: 'pending', stage: null, ms: 0 },
+      { id: '02.jpg', status: 'pending', stage: null, ms: 0 },
+      { id: '03.jpg', status: 'pending', stage: null, ms: 0 },
+      { id: '04.jpg', status: 'pending', stage: null, ms: 0 },
+    ];
+    state.logs = [{
+      level: 'info', scope: 'boot', msg: '离线演示模式（挂载 src/remote-ops.js 后自动直连 /api/ops/stream）',
+      ts: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    }];
+    renderStages(null, false);
+    renderPages();
+    renderLogs();
+    setButtons();
+    tryConnectLive();
+  </script>
+</body>
+</html>

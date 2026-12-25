@@ -17,6 +17,7 @@ import { hashText, contextSignature, lookupCache, mergeCache } from './storage/m
 import { createPhonePairing, renderQrSvg } from './phone-pairing.js';
 import { createPairChannel } from './phone-channel.js';
 import { createModelLibrary } from './phone-models.js';
+import { createRemoteOpsStore, handleRemoteOpsRequest } from './remote-ops.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const ROOT_DIR = resolve(__dirname, '..');
@@ -85,6 +86,55 @@ export function createAppServer({
   const models = createModelLibrary({ modelsDir });
   let phoneChannel = null;
 
+  // 遥看 / 监控（外部补丁 v4）：旁路状态机，只观察不决策，绝不参与主流程。
+  const opsStore = createRemoteOpsStore();
+
+  /**
+   * 上报一个阶段。没有活动任务、或该页不在任务里时静默忽略——
+   * 遥看是旁路，任何情况下都不能让业务请求失败。
+   */
+  function reportOpsStep(stage, { pageId, ok = true, durationMs = 0, error = null } = {}) {
+    if (!pageId) return;
+    try {
+      opsStore.recordStep({ pageId, stage, ok, durationMs, error });
+    } catch {
+      // 没有活动任务 / 页面不在任务中：忽略
+    }
+  }
+
+  /** 刷新启动遥看四格：视觉节点、手机节点、模型就绪情况 */
+  async function refreshOpsStartup() {
+    try {
+      const modelsList = await models.manifest();
+      const ctd = modelsList.find((m) => String(m.name).includes('comictextdetector'));
+      const lama = modelsList.find((m) => String(m.name).includes('lama'));
+      const node = pairing.getNode();
+      let workerOk = false;
+      let workerDetail = '离线';
+      let latencyMs = null;
+      try {
+        const t0 = Date.now();
+        await checkWorkerHealth(process.env.WORKER_URL || 'http://127.0.0.1:8765', String(process.env.WORKER_TOKEN || ''));
+        workerOk = true;
+        workerDetail = '已连接';
+        latencyMs = Date.now() - t0;
+      } catch {
+        workerOk = false;
+      }
+      opsStore.updateStartup({
+        workerNode: { ok: workerOk, latencyMs, detail: workerDetail },
+        phoneNode: { ok: Boolean(node), mode: 'lan', detail: node ? (node.device || node.ip) : '未配对' },
+        models: { ctd: Boolean(ctd?.exists), lama: Boolean(lama?.exists) },
+      });
+    } catch {
+      // 状态刷新失败不影响服务
+    }
+  }
+
+  const opsRefreshTimer = setInterval(() => { refreshOpsStartup(); }, 15000);
+  opsRefreshTimer.unref?.();
+  refreshOpsStartup();
+
   async function closePhoneChannel(reason = 'closed') {
     const ch = phoneChannel;
     phoneChannel = null;
@@ -118,6 +168,9 @@ export function createAppServer({
       const path = url.pathname;
       const method = req.method || 'GET';
 
+      // 遥看控制台（/api/ops/*）：命中即处理，与主流程完全解耦
+      if (await handleRemoteOpsRequest(req, res, opsStore, url)) return;
+
       // 1. 健康检查
       if (method === 'GET' && path === '/api/health') {
         return sendJson(res, 200, {
@@ -143,6 +196,7 @@ export function createAppServer({
       }
 
       if (method === 'POST' && path === '/api/worker/detect') {
+        const opsT0 = Date.now();
         const body = await readJsonBody(req);
         const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
         const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
@@ -212,6 +266,7 @@ export function createAppServer({
           }
         });
         const updatedPage = savedProj.pages.find((item) => item.id === body.pageId);
+        reportOpsStep('detect', { pageId: body.pageId, durationMs: Date.now() - opsT0 });
         return sendJson(res, 200, { ...detected, boxes: updatedPage?.boxes || detectedBoxes, segmentation, preserved, page: updatedPage });
       }
 
@@ -263,6 +318,7 @@ export function createAppServer({
       }
 
       if (method === 'POST' && path === '/api/worker/inpaint') {
+        const opsT0 = Date.now();
         const body = await readJsonBody(req);
         const workerUrl = body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765';
         const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
@@ -297,6 +353,7 @@ export function createAppServer({
           padPx: body.padPx ?? 96,
           dilatePx: body.dilatePx ?? 2,
         });
+        reportOpsStep('inpaint', { pageId: body.pageId, durationMs: Date.now() - opsT0 });
 
         // 局部单框修补时把补丁直接返回给前端叠加到现有 autoCanvas，避免覆盖整页已有修补
         if (targetIds) {
@@ -461,6 +518,7 @@ export function createAppServer({
 
       // 8. 整页云端 OCR（保留兼容）
       if (method === 'POST' && path === '/api/ocr') {
+        const opsT0 = Date.now();
         const body = await readJsonBody(req);
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
         const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
@@ -483,6 +541,7 @@ export function createAppServer({
         page.boxes = ocrResult.boxes;
         page.ocrCache = null;
         await store.saveProject(project);
+        reportOpsStep('ocr', { pageId: body.pageId, durationMs: Date.now() - opsT0 });
         return sendJson(res, 200, { ...ocrResult, page });
       }
 
@@ -613,6 +672,7 @@ export function createAppServer({
 
       // 10. 整页 / 单框带上下文与术语表 AI 初翻
       if (method === 'POST' && path === '/api/translate') {
+        const opsT0 = Date.now();
         const body = await readJsonBody(req);
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
         const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
@@ -735,6 +795,7 @@ export function createAppServer({
           });
         }
 
+        reportOpsStep('translate', { pageId: body.pageId, durationMs: Date.now() - opsT0 });
         return sendJson(res, 200, {
           translations,
           usage: modelResult.usage || null,
@@ -800,6 +861,7 @@ export function createAppServer({
     }
   });
   appServer.on('close', () => {
+    clearInterval(opsRefreshTimer);
     if (phoneChannel) phoneChannel.close('server-close').catch(() => {});
     phoneChannel = null;
   });

@@ -1,0 +1,160 @@
+/* Open Translator · FilmRol 主题覆盖层（Studio 版）
+ *
+ * 用法：在 web/index.html 的 <link rel="stylesheet" href="/styles.css" /> 之后引入本文件；
+ *       删掉这一行即可回滚，不改动任何现有 DOM ID。classic.html（经典主题）不引入本文件。
+ *
+ * 与补丁原版的差异（重要）：
+ *   补丁原版用的是 --panel / --text / --border / --border-strong / --raised / --hover /
+ *   --proofread / --draft / --question 这一套变量名，而本仓库 styles.css 的实际变量名是
+ *   --surface / --ink / --line / --line-strong / --surface-3 / --s-proof / --s-draft / --s-ask。
+ *   原样覆盖只有 --bg/--muted/--accent 等少数几个会生效，其余静默失效（主题看起来没换）。
+ *   这里按本仓库真实变量名重映射，色值取补丁的 FilmRol 暖纸色板。
+ *   暗色同样跟随本仓库机制（:root[data-theme="dark"]），不用 prefers-color-scheme，
+ *   否则与 app.js 写入的 data-theme 打架。
+ */
+:root {
+  color-scheme: light;
+
+  /* 纸面与层次 */
+  --bg: #f6f5f1;
+  --surface: #ffffff;
+  --surface-2: #f8f7f3;
+  --surface-3: #efede7;
+  --stage: #eae8e1;
+
+  /* 文字 */
+  --ink: #171717;
+  --ink-2: #4a4944;
+  --muted: #76746c;
+
+  /* 描边 */
+  --line: rgba(23, 23, 23, 0.09);
+  --line-strong: rgba(23, 23, 23, 0.16);
+
+  /* 主色：黑白极简 */
+  --accent: #171717;
+  --accent-hover: #2d2d2a;
+  --accent-soft: #f7ece4;
+  --accent-ink: #171717;
+  --on-accent: #ffffff;
+
+  /* 语义色 */
+  --ok: #1f7446;
+  --ok-soft: #e7f3ec;
+  --warn: #b06e14;
+  --warn-soft: #fbf1df;
+  --danger: #c15e32;
+  --danger-soft: #f7ece4;
+  --info: #4a4944;
+  --info-soft: #efede7;
+
+  /* 气泡状态色 */
+  --s-pending: #a19f96;
+  --s-draft: #b06e14;
+  --s-proof: #1f7446;
+  --s-ask: #c15e32;
+
+  /* 圆角与投影：FilmRol 更圆、更平 */
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --shadow-xs: 0 1px 2px rgba(20, 19, 16, 0.05);
+  --shadow-sm: 0 2px 6px rgba(20, 19, 16, 0.06);
+  --shadow-md: 0 10px 28px rgba(20, 19, 16, 0.10);
+  --shadow-lg: 0 18px 42px rgba(20, 19, 16, 0.12);
+
+  --glass: rgba(246, 245, 241, 0.88);
+  --canvas-dot: rgba(23, 23, 23, 0.06);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #111110;
+  --surface: #1a1a18;
+  --surface-2: #201f1d;
+  --surface-3: #242320;
+  --stage: #0a0a09;
+
+  --ink: #f3f2ee;
+  --ink-2: #b6b4ac;
+  --muted: #9c9a92;
+
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.18);
+
+  --accent: #f3f2ee;
+  --accent-hover: #dedcd5;
+  --accent-soft: rgba(217, 119, 71, 0.18);
+  --accent-ink: #f3f2ee;
+  --on-accent: #141413;
+
+  --ok: #63d398;
+  --ok-soft: rgba(46, 184, 114, 0.16);
+  --warn: #ebb867;
+  --warn-soft: rgba(224, 159, 62, 0.16);
+  --danger: #ee976e;
+  --danger-soft: rgba(217, 119, 71, 0.18);
+  --info: #b6b4ac;
+  --info-soft: #242320;
+
+  --s-pending: #6e6c64;
+  --s-draft: #ebb867;
+  --s-proof: #63d398;
+  --s-ask: #ee976e;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.40);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --shadow-lg: 0 26px 70px rgba(0, 0, 0, 0.55);
+
+  --glass: rgba(17, 17, 16, 0.88);
+  --canvas-dot: rgba(255, 255, 255, 0.07);
+}
+
+/* 顶栏入口是链接，别继承浏览器默认下划线/蓝色 */
+a.status-pill {
+  text-decoration: none;
+  color: inherit;
+}
+
+/* 顶栏：磨砂纸面 */
+.appbar {
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
+}
+
+/* 胶囊化控件 */
+.status-pill,
+.btn,
+.icon-btn {
+  border-radius: 999px;
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.btn.primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+/* 弹层圆角 */
+dialog.sheet-dialog,
+dialog.phone-pair-dialog {
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+}
+
+/* 扫码弹层的二维码底板 */
+.phone-qr {
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  padding: 12px;
+}
