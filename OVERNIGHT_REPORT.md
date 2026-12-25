@@ -76,3 +76,38 @@
 ## 5. 唯一需要人工动作的一项
 
 把 CI 的 Debug APK（SHA256 `3714c119…79d0ec`）装到手机上做一次真机验证：扫码配对 → 电脑自动同步 CTD/LaMa → 手机跑 `/health`、`/detect`、`/inpaint`。这一步需要实体设备，夜间无法完成。
+
+---
+
+## 6. 补充（2026-12-26 白天）：手机端界面重做 v5 + APK 重出包
+
+**背景**：装上夜间出的 APK 后，手机上仍是旧界面。原因不是打包出错，而是**手机 App 与 PC 网页端是两套代码**：
+手机端是归档分支 `feat/phone-app-v1` 下的独立 Android/Compose 工程，v4 补丁只动了 PC 的 `web/`，
+根本没碰手机端（详见 `docs/PATCH_REVIEW_V5_2026-12-26.md`）。
+
+**本轮改动**：
+
+| 提交 | 内容 |
+|---|---|
+| `291068c`（分支 `feat/phone-app-v1`） | 覆盖 `MainActivity.kt` 为 v5 版本：FilmRol 色板、跟随系统深浅色 + 顶栏切换、未配对页桥接线稿图 + LAN/USB 切换、已配对页三端点状态格 + 模型真实进度条；修掉旧版暗色模式黑字叠深灰底。版本 0.4.1 → 0.5.0（versionCode 5 → 6） |
+| `dabc284`（main） | v5 接入记录 + 工作流支持可选固定调试签名 |
+| `a919a5e`（main） | 修工作流：`secrets` 不能直接用在 step 的 `if` 里，导致首次构建秒失败（一个 job 都没起） |
+
+**新 APK（v0.5.0，最终版）**：
+
+| 项 | 值 |
+|---|---|
+| 运行 | [51857395137](https://github.com/whp233/open-translator/actions/runs/51857395137)（success） |
+| 产物 | `app-debug.apk`，45,649,080 字节 |
+| SHA256 | `2ecbed75a91110a5f4562c2ca4db3ea2c852df176dd58365833adcc5d444e473` |
+| 签名证书 | `dc04de7f…`（与前两次 CI 的包**不同**） |
+
+**重要：必须先卸载旧版再装。** CI 每次构建都用 AGP 现场生成的调试密钥（`ANDROID_USER_HOME` 指向 `runner.temp`），
+所以每次出的包签名都不同（本次已实测三次互不相同），`adb install -r` 会报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。
+已在工作流里加了「可选固定调试签名」：在仓库 Secrets 配 `OT_DEBUG_KEYSTORE_B64` / `KEY_STORE_PASSWORD` /
+`KEY_ALIAS` / `KEY_PASSWORD` 四个变量后，后续 APK 同签名即可覆盖安装（未配置时行为不变）。
+
+**核查（对产物做的）**：包内版本字符串 `0.5.0` ✓；服务端点只有 `/health`、`/detect`、`/inpaint` ✓；
+四个 dex 扫 `deepseek` / `sk-…` 命中 0 ✓。
+
+**仍未验证**：真机安装与界面观感（需要实体设备）；v5 界面为外部补丁原样落地，只核对了接口与 API 可用性。
