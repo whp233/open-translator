@@ -118,6 +118,14 @@ ADR-19 写明「若要恢复须重新评估并修订 ADR」。
 | 界面冒烟 | `scripts/ui-smoke.mjs` | 改前改后**同样 25 项检查 / 6 项失败 / 0 个 JS 报错**，失败项完全一致（见下） |
 | PSD 产物 | **Pillow 12.2.0 独立解析** + 从零手写的 `luni` 解析器 | 能打开、4 图层、trim 边界正确、合成预览像素正确、中文层名 `原图/修图底图/嵌字·对白1/拟声词·Bang` 正确、opacity 与可见位正确 |
 
+PSD 那条可以自己复跑（脚本已入库，刻意不引用 `web/js/psd-export.js` 自己的解析器——
+自己写自己验只是自洽）：
+
+```bash
+node scripts/psd-sample.mjs /tmp/psd-sample.psd
+python3 scripts/psd-verify.py /tmp/psd-sample.psd
+```
+
 界面冒烟那 6 项失败**不是本次改动引入的**：基准（stash 掉全部改动）跑出来是同一批失败。
 它们来自环境与工程状态，不是代码：smoke 脚本期望加载 3 页的「样张」工程，而
 `projects/` 里最近被改的是 7 页的 benchmark 工程（队列数、待复核页数因此对不上）；
