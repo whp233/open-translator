@@ -55,5 +55,6 @@ export function buildBubbleCollage(rawImg, boxes) {
   return {
     dataUrl: canvas.toDataURL('image/png'),
     boxIds: crops.map((c) => c.id),
+    boxOrders: crops.map((c) => c.order),
   };
 }

@@ -183,4 +183,92 @@ export function routeAndFillBubbles(imageData, W, H, boxes, opts = {}) {
   };
 }
 
+/**
+ * 安全扩展气泡排版框（纯函数，无 DOM 依赖）：
+ * 向四边按像素步长试探性扩展，仅在以下条件同时满足时才允许扩展：
+ *  1) 扩展带内绝大部分像素接近纯白背景（未触碰黑边框、网点或人物线条）；
+ *  2) 不与同页任何其它气泡框重叠（保留 minGapPx 安全间距）；
+ *  3) 不超过 maxExpandPx / maxExpandRatio 上限。
+ * 返回新的归一化矩形 { x, y, w, h, expanded: { left, right, top, bottom } }。
+ */
+export function estimateSafeExpandedRect(box, data, W, H, otherBoxes = [], opts = {}) {
+  const stepPx = Math.max(1, Number(opts.stepPx) || 2);
+  const maxExpandRatio = Number(opts.maxExpandRatio) || 0.14;
+  const maxExpandPx = Number(opts.maxExpandPx) || 24;
+  const whiteLuma = Number(opts.whiteLuma) || DEFAULTS.whiteLuma;
+  const minWhiteRatio = Number(opts.minWhiteRatio) || 0.96;
+  const minGapPx = Math.max(2, Number(opts.minGapPx) || 4);
+
+  const rect = boxRectPx(box, W, H);
+  let x1 = rect.x;
+  let y1 = rect.y;
+  let x2 = rect.x + rect.w;
+  let y2 = rect.y + rect.h;
+
+  const limitX = Math.min(maxExpandPx, Math.round(rect.w * maxExpandRatio));
+  const limitY = Math.min(maxExpandPx, Math.round(rect.h * maxExpandRatio));
+
+  const others = (otherBoxes || [])
+    .filter((o) => o && o.id !== box.id)
+    .map((o) => boxRectPx(o, W, H));
+
+  const overlapsOther = (nx1, ny1, nx2, ny2) => others.some(
+    (o) => nx1 < o.x + o.w + minGapPx && nx2 > o.x - minGapPx && ny1 < o.y + o.h + minGapPx && ny2 > o.y - minGapPx
+  );
+
+  const stripIsClean = (sx1, sy1, sx2, sy2) => {
+    let total = 0;
+    let white = 0;
+    for (let y = sy1; y < sy2; y++) {
+      for (let x = sx1; x < sx2; x++) {
+        total++;
+        if (lumaAt(data, (y * W + x) * 4) >= whiteLuma) white++;
+      }
+    }
+    return total > 0 && white / total >= minWhiteRatio;
+  };
+
+  let expL = 0, expR = 0, expT = 0, expB = 0;
+  // 留出椭圆角避让：只校验中间 70% 区间避免误判气泡四角外侧
+  const insetY = Math.round(rect.h * 0.15);
+  const insetX = Math.round(rect.w * 0.15);
+
+  while (expL + stepPx <= limitX && x1 - stepPx >= 0) {
+    const nx1 = x1 - stepPx;
+    if (overlapsOther(nx1, y1, x2, y2)) break;
+    if (!stripIsClean(nx1, y1 + insetY, x1, y2 - insetY)) break;
+    x1 = nx1;
+    expL += stepPx;
+  }
+  while (expR + stepPx <= limitX && x2 + stepPx <= W) {
+    const nx2 = x2 + stepPx;
+    if (overlapsOther(x1, y1, nx2, y2)) break;
+    if (!stripIsClean(x2, y1 + insetY, nx2, y2 - insetY)) break;
+    x2 = nx2;
+    expR += stepPx;
+  }
+  while (expT + stepPx <= limitY && y1 - stepPx >= 0) {
+    const ny1 = y1 - stepPx;
+    if (overlapsOther(x1, ny1, x2, y2)) break;
+    if (!stripIsClean(x1 + insetX, ny1, x2 - insetX, y1)) break;
+    y1 = ny1;
+    expT += stepPx;
+  }
+  while (expB + stepPx <= limitY && y2 + stepPx <= H) {
+    const ny2 = y2 + stepPx;
+    if (overlapsOther(x1, y1, x2, ny2)) break;
+    if (!stripIsClean(x1 + insetX, y2, x2 - insetX, ny2)) break;
+    y2 = ny2;
+    expB += stepPx;
+  }
+
+  return {
+    x: Number((x1 / W).toFixed(4)),
+    y: Number((y1 / H).toFixed(4)),
+    w: Number(((x2 - x1) / W).toFixed(4)),
+    h: Number(((y2 - y1) / H).toFixed(4)),
+    expanded: { left: expL, right: expR, top: expT, bottom: expB },
+  };
+}
+
 export { DEFAULTS as WHITE_BUBBLE_DEFAULTS };

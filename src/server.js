@@ -562,7 +562,9 @@ export function createAppServer({
           purpose: 'text_recognition',
         });
 
-        const mapped = parseCollageOcrText(ocrRes.rawText, body.boxIds || []);
+        const mapped = parseCollageOcrText(ocrRes.rawText, body.boxIds || [], {
+          boxOrders: Array.isArray(body.boxOrders) ? body.boxOrders : undefined,
+        });
         return sendJson(res, 200, {
           rawText: ocrRes.rawText,
           items: mapped,
@@ -713,7 +715,7 @@ export function createAppServer({
           }
         }
 
-        let modelResult = { translations: [], usage: null };
+        let modelResult = { translations: [], usage: null, alignment: null };
         const punctStats = { checked: 0, mismatched: 0, retried: 0, fixed: 0 };
         if (missing.length) {
           modelResult = await translateMangaBoxes({
@@ -795,9 +797,19 @@ export function createAppServer({
           });
         }
 
+        const alignment = modelResult.alignment || {
+          mode: 'strict_id',
+          total: 0,
+          matched: 0,
+          unmatchedIds: [],
+          duplicateIds: [],
+          invalidCount: 0,
+        };
+
         reportOpsStep('translate', { pageId: body.pageId, durationMs: Date.now() - opsT0 });
         return sendJson(res, 200, {
           translations,
+          alignment,
           usage: modelResult.usage || null,
           stats: {
             requested: requested.length,

@@ -173,6 +173,16 @@ export function initCanvasEngine(dom, callbacks) {
         const col = selected ? STATUS_COLOR.sel : (STATUS_COLOR[box.status] || STATUS_COLOR.pending);
 
         overCtx.save();
+        if (selected) {
+          // 双层对比环：外层柔光光晕 + 内层白边，确保深浅底稿下焦点框均清晰可见
+          const pad = 2.5 * inv;
+          overCtx.strokeStyle = 'rgba(91, 108, 255, 0.32)';
+          overCtx.lineWidth = 6 * inv;
+          overCtx.strokeRect(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
+          overCtx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+          overCtx.lineWidth = 4 * inv;
+          overCtx.strokeRect(bx, by, bw, bh);
+        }
         overCtx.strokeStyle = col;
         overCtx.lineWidth = (selected ? 2.4 : hovered ? 2.0 : 1.4) * inv;
         if (hovered && !selected) {

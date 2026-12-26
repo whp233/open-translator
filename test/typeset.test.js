@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  layoutMangaText, tokenizeText, canBreakBetween, autoFitBoxFont,
+  layoutMangaText, tokenizeText, canBreakBetween, autoFitBoxFont, computeSafeTextBox,
   LINE_START_FORBIDDEN, LINE_END_FORBIDDEN,
   classifyPunct, isPunctChar, PUNCT_CLASS, VERTICAL_FORMS,
   resolveBoxStyle, emphasisRanges, TEXT_STYLES,
@@ -128,17 +128,35 @@ test('标点分类与竖排呈现形映射', () => {
   assert.equal(classifyPunct('「'), PUNCT_CLASS.ROTATE);
   assert.equal(classifyPunct('『'), PUNCT_CLASS.ROTATE);
   assert.equal(classifyPunct('（'), PUNCT_CLASS.ROTATE);
+  assert.equal(classifyPunct('“'), PUNCT_CLASS.ROTATE);
+  assert.equal(classifyPunct('’'), PUNCT_CLASS.ROTATE);
   assert.equal(classifyPunct('。'), PUNCT_CLASS.CORNER);
   assert.equal(classifyPunct('、'), PUNCT_CLASS.CORNER);
-  assert.equal(classifyPunct('！'), PUNCT_CLASS.CORNER);
+  assert.equal(classifyPunct('，'), PUNCT_CLASS.CORNER);
+  assert.equal(classifyPunct('！'), PUNCT_CLASS.UPRIGHT);
+  assert.equal(classifyPunct('？'), PUNCT_CLASS.UPRIGHT);
+  assert.equal(classifyPunct('!'), PUNCT_CLASS.UPRIGHT);
+  assert.equal(classifyPunct('?'), PUNCT_CLASS.UPRIGHT);
   assert.equal(classifyPunct('好'), PUNCT_CLASS.NORMAL);
   assert.ok(isPunctChar('。'));
   assert.ok(!isPunctChar('好'));
   assert.equal(VERTICAL_FORMS['「'], '﹁');
   assert.equal(VERTICAL_FORMS['」'], '﹂');
-  assert.equal(VERTICAL_FORMS['。'], '︑');
-  assert.equal(VERTICAL_FORMS['、'], '︐');
+  assert.equal(VERTICAL_FORMS['。'], '︒');
+  assert.equal(VERTICAL_FORMS['、'], '︑');
+  assert.equal(VERTICAL_FORMS['，'], '︐');
   assert.equal(VERTICAL_FORMS['（'], '︵');
+  assert.equal(VERTICAL_FORMS['《'], '︽');
+  assert.equal(VERTICAL_FORMS['》'], '︾');
+  assert.equal(VERTICAL_FORMS['【'], '︻');
+  assert.equal(VERTICAL_FORMS['】'], '︼');
+  assert.equal(VERTICAL_FORMS['〔'], '︹');
+  assert.equal(VERTICAL_FORMS['〕'], '︺');
+  assert.equal(VERTICAL_FORMS['“'], '﹁');
+  assert.equal(VERTICAL_FORMS['”'], '﹂');
+  assert.equal(VERTICAL_FORMS['‘'], '﹃');
+  assert.equal(VERTICAL_FORMS['’'], '﹄');
+  assert.equal(VERTICAL_FORMS['～'], undefined);
 });
 
 test('字形风格：实心 / 空心 / 混排与强调片段', () => {
@@ -163,15 +181,16 @@ test('autoFitBoxFont：新断行引擎下字号不溢出气泡可用区域', () 
     translatedText: '这是一段比较长的竖排译文，需要缩小字号才能完整放进气泡里。',
   };
   autoFitBoxFont(box, 1000, 1500);
-  assert.ok(box.fontSize >= 12 && box.fontSize <= 26);
+  assert.ok(box.fontSize >= 12 && box.fontSize <= 30);
   const bw = box.w * 1000;
   const bh = box.h * 1500;
+  const safe = computeSafeTextBox(bw, bh, 'vertical');
   const st = { lineHeight: 1.2 };
   const layout = layoutMangaText({
     text: box.translatedText, writingMode: 'vertical', fontSize: box.fontSize, lineHeight: st.lineHeight,
-    maxAdvance: Math.max(box.fontSize * 1.05, bh - Math.max(12, bh * 0.16)),
+    maxAdvance: Math.max(box.fontSize * 1.05, safe.usableH),
   });
-  assert.ok(layout.lines.length * box.fontSize * st.lineHeight <= Math.max(box.fontSize, bw - Math.max(12, bw * 0.16)) + 1e-6);
+  assert.ok(layout.lines.length * box.fontSize * st.lineHeight <= Math.max(box.fontSize, safe.usableW) + 1e-6);
 });
 
 test('竖排落位计划：无画布环境时回退到旋转（不丢字）', async () => {

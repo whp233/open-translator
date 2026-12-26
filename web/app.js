@@ -772,6 +772,7 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
       body: JSON.stringify({
         collageDataUrl: collage.dataUrl,
         boxIds: collage.boxIds,
+        boxOrders: collage.boxOrders,
         baseUrl: state.settings.baseUrl,
       }),
     });
@@ -981,38 +982,84 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
     showToast('没有可翻译的原文（请先识字或关闭「拟声不译」）', 'error');
     return false;
   }
+  const targetIdSet = Array.isArray(targetIds) && targetIds.length ? new Set(targetIds.map(String)) : null;
+  const requested = translatable.filter((b) => !targetIdSet || targetIdSet.has(String(b.id)));
   const beforeBoxes = cloneBoxes(page.boxes);
   busyStage = 'translate';
   renderPipeline();
   setStatus(targetIds ? '正在重翻选中气泡...' : '正在结合前页上下文与术语表 AI 初翻...');
-  try {
-    const res = await api('/api/translate', {
-      method: 'POST',
-      body: JSON.stringify({
-        boxes: translatable,
-        targetIds: targetIds || undefined,
-        // 传页标识：服务端按「原文 + 上下文指纹」复用本页既有译文，撤回后重跑不再重复调用模型
-        projectId: state.project?.id,
-        pageId: page.id,
-        prevContext: collectPrevPagesContext(page),
-        glossary: state.project.glossary || [],
-        workContext: els.workContextInput.value.trim(),
-        projectName: state.project.name || '',
-        stylePrompt: els.stylePromptInput.value || '',
-        baseUrl: state.settings.baseUrl,
-        model: state.settings.chatModel,
-      }),
-    });
-    const map = new Map((res.translations || []).map((t) => [t.id, t]));
+
+  const requestTranslate = (ids = targetIds) => api('/api/translate', {
+    method: 'POST',
+    body: JSON.stringify({
+      boxes: translatable,
+      targetIds: ids || undefined,
+      // 传页标识：服务端按「原文 + 上下文指纹」复用本页既有译文，撤回后重跑不再重复调用模型
+      projectId: state.project?.id,
+      pageId: page.id,
+      prevContext: collectPrevPagesContext(page),
+      glossary: state.project.glossary || [],
+      workContext: els.workContextInput.value.trim(),
+      projectName: state.project.name || '',
+      stylePrompt: els.stylePromptInput.value || '',
+      baseUrl: state.settings.baseUrl,
+      model: state.settings.chatModel,
+    }),
+  });
+
+  const applyTranslations = (res) => {
+    const updated = new Set();
+    const map = new Map((res.translations || []).map((t) => [String(t.id), t]));
     for (const box of page.boxes) {
-      const hit = map.get(box.id);
-      if (hit && hit.text) {
+      const hit = map.get(String(box.id));
+      if (hit && String(hit.text || '').trim()) {
         box.translatedText = hit.text;
         box.note = hit.note || '';
         if (box.status === 'pending') box.status = 'draft';
         autoFitBoxFont(box, page.width || state.rawImg?.naturalWidth || 0, page.height || state.rawImg?.naturalHeight || 0);
+        updated.add(String(box.id));
       }
     }
+    return updated;
+  };
+
+  const collectMissing = (res, boxes) => {
+    const applied = new Set((res.translations || [])
+      .filter((t) => String(t?.text || '').trim())
+      .map((t) => String(t.id)));
+    const ids = new Set();
+    for (const b of boxes) {
+      if (!applied.has(String(b.id))) ids.add(String(b.id));
+    }
+    for (const id of res.alignment?.unmatchedIds || []) {
+      if (boxes.some((b) => String(b.id) === String(id))) ids.add(String(id));
+    }
+    return [...ids];
+  };
+
+  try {
+    const res = await requestTranslate();
+    const updatedIds = applyTranslations(res);
+    let leftovers = collectMissing(res, requested);
+    const initialMissingCount = leftovers.length;
+    let cachedCount = Number(res.stats?.cached || 0);
+    let retryError = '';
+
+    if (leftovers.length) {
+      const retryIds = leftovers.slice();
+      setStatus(`有 ${retryIds.length} 个气泡未匹配到译文，正在自动补翻...`);
+      try {
+        const retryRes = await requestTranslate(retryIds);
+        const retryUpdated = applyTranslations(retryRes);
+        for (const id of retryUpdated) updatedIds.add(id);
+        cachedCount += Number(retryRes.stats?.cached || 0);
+        const retryBoxes = requested.filter((b) => retryIds.includes(String(b.id)));
+        leftovers = collectMissing(retryRes, retryBoxes);
+      } catch (err) {
+        retryError = String(err?.message || err);
+      }
+    }
+
     if (page.id === state.pageId) {
       history.push({
         type: 'boxes',
@@ -1029,8 +1076,22 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
     }
     await saveProjectNow({ silent: true });
     renderPageList(els);
-    const cachedCount = Number(res.stats?.cached || 0);
-    setStatus(`初翻完成，已更新 ${(res.translations || []).length} 条台词并自动适配字号${cachedCount ? `（其中 ${cachedCount} 条复用缓存，0 次模型调用）` : ''}`);
+
+    const appliedCount = requested.filter((b) => updatedIds.has(String(b.id))).length;
+    if (leftovers.length) {
+      const idText = leftovers.slice(0, 6).join('、') + (leftovers.length > 6 ? ' 等' : '');
+      const retryNote = retryError ? `（自动补翻失败：${retryError}）` : '（已自动补翻一次仍未返回）';
+      setStatus(`初翻部分完成：已更新 ${appliedCount}/${requested.length} 条台词，仍有 ${leftovers.length} 个气泡未匹配到译文（${idText}）${retryNote}`);
+      showToast(`有 ${leftovers.length} 个气泡未匹配到译文${retryError ? '，自动补翻失败' : '，已自动补翻一次仍未成功'}；可重翻或对这些框单独重试`, 'error', 5200);
+    } else {
+      const recoveredNote = initialMissingCount > 0 ? `（已自动补翻 ${initialMissingCount} 个未匹配气泡）` : '';
+      const dupCount = Number(res.alignment?.duplicateIds?.length || 0);
+      const invalidCount = Number(res.alignment?.invalidCount || 0);
+      const anomalyNote = (dupCount || invalidCount) ? `，模型返回中忽略了 ${dupCount + invalidCount} 条重复/异常条目` : '';
+      const cachedNote = cachedCount ? `（其中 ${cachedCount} 条复用缓存，0 次模型调用）` : '';
+      setStatus(`初翻完成，已更新 ${appliedCount} 条台词并自动适配字号${cachedNote}${recoveredNote}${anomalyNote}`);
+      if (dupCount || invalidCount) showToast(`模型返回中有 ${dupCount + invalidCount} 条重复或异常条目，已忽略`, 'info', 3200);
+    }
     return true;
   } catch (err) {
     showToast(`初翻失败: ${err.message}`, 'error');
@@ -2020,7 +2081,7 @@ function bindEvents() {
     const page = currentPage();
     if (!btn || !box || !page) return;
     const beforeBoxes = cloneBoxes(page.boxes);
-    box.textStyle = btn.datasettextstyle;
+    box.textStyle = btn.dataset.textstyle;
     history.push({
       type: 'boxes',
       before: beforeBoxes,
@@ -2345,6 +2406,13 @@ function bindEvents() {
           return;
         }
         if (k === 'j' || k === 'k') { e.preventDefault(); stepSelectedBox(k === 'j' ? 1 : -1); return; }
+        if (k === 'f') {
+          e.preventDefault();
+          const page = currentPage();
+          const targetId = state.selectedBoxId || page?.boxes?.[0]?.id;
+          if (targetId) selectBoxById(targetId, { center: true });
+          return;
+        }
         if (k === 'q') { e.preventDefault(); reviewMarkCurrent('question'); return; }
         if (k === 'a') {
           e.preventDefault();

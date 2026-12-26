@@ -32,7 +32,7 @@ export function buildPunctuationFixHint(mismatches) {
   const lines = mismatches.map(
     (m) => `- id=${m.id}（第 ${m.order} 框）上次译文：${m.currentText}；问题：${m.description}。请保持其余措辞不变，只把标点改成与原文一一对应`,
   );
-  return `【标点修正】以下框的译文标点与原文不一致（汉化组校对硬要求：标点一一对应、不增删改），请逐框只修正标点后重新输出全部框：\n${lines.join('\n')}`;
+  return `【标点修正】以下框的译文标点与原文不一致（汉化组校对硬要求：标点一一对应、不增删改；省略号长度跟随原文——原文一个「…」译文保持一个「…」，原文「……」译文保持「……」），请逐框只修正标点后重新输出全部框：\n${lines.join('\n')}`;
 }
 
 /** 标点错误总数（用于择优：越小越好） */

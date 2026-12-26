@@ -23,6 +23,8 @@
 import { STRICT_HEAD_BAN } from './typeset-rules.js';
 
 export const VALID_ROLES = new Set(['dialogue', 'thought', 'shout', 'narrate', 'sfx', 'aside']);
+export const VALID_WRITING_MODES = new Set(['vertical', 'horizontal']);
+export const VALID_REPAIR_STRATEGIES = new Set(['fill', 'inpaint', 'keep']);
 
 /** 取框文本：优先译文，其次原文，兼容补丁的 zh/jp 字段名 */
 export function boxText(box = {}) {
@@ -44,6 +46,8 @@ export function buildLayoutDirectorInstruction() {
     '- `scaleBias`: 0.85（小声嘟囔）~ 1.15（爆发喊叫），常规填 1.0；',
     '- `emphasis`: 需要空心/反白强调的关键词（无则 ""）；',
     '- `keepRaw`: true 表示该框属于无需翻译的背景手写/装饰标点或保留原图拟声字，否则 false。',
+    '- `writingMode`: 可选，"vertical" | "horizontal"（未确定则省略，由气泡宽高比决定）；',
+    '- `repairStrategy`: 可选，"fill"（纯色底填白）| "inpaint"（复杂底/网点修补）| "keep"（保留原图不修）。',
   ].join('\n');
 }
 
@@ -75,7 +79,19 @@ export function parseLayoutIntent(raw, fallbackText = '') {
     }
   }
 
-  return { text, role, lines, scaleBias, emphasis, keepRaw, usedLlmLines: Boolean(lines) };
+  const writingMode = VALID_WRITING_MODES.has(obj.writingMode) ? obj.writingMode : null;
+  const repairStrategy = VALID_REPAIR_STRATEGIES.has(obj.repairStrategy) ? obj.repairStrategy : null;
+  return {
+    text,
+    role,
+    lines,
+    scaleBias,
+    emphasis,
+    keepRaw,
+    writingMode,
+    repairStrategy,
+    usedLlmLines: Boolean(lines),
+  };
 }
 
 /**
