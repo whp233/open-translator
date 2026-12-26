@@ -717,7 +717,7 @@ async function main() {
     const n = await waitPhone(cfg, Number(flagVal(flags, 'wait-phone', 3)));
     if (!n || !n.online) {
       const msg = { ok: false, error: 'phone_offline', hint: '手机节点离线：确认手机「Agent 节点」App 正在运行、与电脑同一 Wi-Fi；不要重复重试，改为本地执行', lastSeenAt: n && n.node ? n.node.lastSeenAt : null };
-      if (flags.json) process.stdout.write(JSON.stringify(msg) + '\n'); else process.stderr.write('✗ 手机节点离线（' + msg.hint + '）\n');
+      if (flags.json) process.stdout.write(JSON.stringify(msg) + '\n'); else process.stderr.write('✗ 手机节点离线：确认手机「Agent 节点」App 在运行、与电脑同一 Wi-Fi；不要反复重试，改本地执行\n');
       return 3;
     }
     const enq = await apiRequest(cfg, 'POST', '/v1/jobs', { body: { tool, args, timeoutSec } });
