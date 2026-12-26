@@ -2,10 +2,8 @@ name: build-phone-apk
 
 # 手机节点 Debug APK 出包。
 #
-# 为什么不在 main 里放安卓工程：按仓库决策，手机 App 保留在归档分支
-# （feat/phone-app-v1 / feat/phone-host），main 只维护 PC 工作台。
-# 所以本工作流放在 main，安卓源码在构建时从归档分支 checkout，
-# 既能在 main 上触发出包，又不把安卓工程搬进主线。
+# 安卓工程（mobile-node/）已于 2026-12-26 并入 main，因此本工作流直接构建主干源码，
+# 不再从归档分支 checkout——源码与代码库始终同源，避免「分支改了、主干没改」的漂移。
 #
 # 红线（见 docs/PHONE_NODE_DESIGN.md）：手机端只保留 /health、/detect、/inpaint
 # 三个无状态端点，保留扫码配对 + 模型自动同步，不把前端/工程存储/DeepSeek Key 搬上手机。
@@ -13,7 +11,7 @@ name: build-phone-apk
 # 签名：默认用 AGP 自动生成的调试签名——每次构建都是新密钥，
 # 所以新包**盖不上**旧包（adb install -r 会报 INSTALL_FAILED_UPDATE_INCOMPATIBLE），
 # 必须先卸载。若要支持覆盖安装，在仓库 Secrets 里配置下面四个变量，
-# 工作流会用固定 keystore 出包（分支里的 build.gradle.kts 已支持这套环境变量）：
+# 工作流会用固定 keystore 出包（mobile-node/app/build.gradle.kts 已支持这套环境变量）：
 #   OT_DEBUG_KEYSTORE_B64  keystore 的 base64（keystore -genkeypair 生成后 base64 -w0）
 #   KEY_STORE_PASSWORD     keystore 口令
 #   KEY_ALIAS             密钥别名
@@ -28,6 +26,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/build-phone-apk.yml"
+      - "mobile-node/**"
 
 jobs:
   build-debug-apk:
@@ -39,11 +38,8 @@ jobs:
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
-      - name: Checkout phone node sources (archive branch)
+      - name: Checkout repository (includes mobile-node/)
         uses: actions/checkout@v4
-        with:
-          ref: feat/phone-app-v1
-          path: phone-src
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -75,7 +71,7 @@ jobs:
           ls -la "$RUNNER_TEMP/keystore"
 
       - name: Build debug APK
-        working-directory: phone-src/mobile-node
+        working-directory: mobile-node
         env:
           # runner 镜像 /home/runner/.config 不可写，AGP 无法在默认位置生成 debug keystore；
           # 重定向 android 用户目录到可写的 runner.temp。
@@ -89,4 +85,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ot-node-debug-apk
-          path: phone-src/mobile-node/app/build/outputs/apk/debug/*.apk
+          path: mobile-node/app/build/outputs/apk/debug/*.apk
