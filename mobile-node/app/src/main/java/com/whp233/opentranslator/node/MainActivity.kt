@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -69,8 +70,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -286,19 +285,15 @@ private fun NodeScreen(
         }
     }
 
-    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val contents = result?.contents
-        if (!contents.isNullOrBlank()) doClaim(contents)
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val contents = result.data?.getStringExtra(ScanActivity.EXTRA_QR_TEXT)
+            if (!contents.isNullOrBlank()) doClaim(contents)
+        }
     }
 
     fun openScanner() {
-        val options = ScanOptions().apply {
-            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("对准电脑端「连接手机」二维码")
-            setBeepEnabled(false)
-            setOrientationLocked(false)
-        }
-        scanLauncher.launch(options)
+        scanLauncher.launch(Intent(ctx, ScanActivity::class.java))
     }
 
     val stateLabel = when {
