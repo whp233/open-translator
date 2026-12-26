@@ -4,7 +4,7 @@ cd /d "%~dp0"
 echo [Open Translator] 正在启动工作台 (Node 3210)...
 where node >nul 2>nul
 if errorlevel 1 (
-  echo [错误] 没有找到 node 命令。请先安装 Node.js 18.18+ (https://nodejs.org) 并勾选 Add to PATH。
+  echo [错误] 没有找到 node 命令。请先安装 Node.js 18.18+ （https://nodejs.org） 并勾选 Add to PATH。
   pause
   exit /b 1
 )
