@@ -189,7 +189,7 @@ class NodeService : Service() {
         setNotif("执行中 · " + tool)
 
         val t0 = SystemClock.elapsedRealtime()
-        val body: JSONObject
+        var body = JSONObject()
         try {
             if (tool == "sh" && !Prefs.allowShell(this)) throw IllegalStateException("shell_disabled")
             if (Prefs.chargeOnly(this) && !Sys.isCharging(this)) throw IllegalStateException("not_charging")
