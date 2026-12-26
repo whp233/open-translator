@@ -167,14 +167,14 @@ INTERNET、CAMERA（仅扫码）、FOREGROUND_SERVICE、WAKE_LOCK、ACCESS_NETWO
 ## 9. 实施阶段
 
 - **P0（本轮已完成）**：ADR-16 + 电脑侧配对/模型/自动配置 + 6 项单测 + 假手机节点 E2E。
-- **P1（下一步）**：安卓 App 裁剪移植 + GitHub Actions 出 APK（沙盒无 Android SDK，靠 CI 构建；用户下载安装到真机）。
+- **P1（已完成，2026-12-26）**：安卓 App 已裁剪移植并并入 main（`mobile-node/`），GitHub Actions 出包链路已跑通（`.github/workflows/build-phone-apk.yml`，Debug APK 成功产出）。剩余：真机扫码配对 + 模型同步 + 推理的实测验证。
 - **P2**：真机联调与实测入档（CORS/PNA、锁屏保活、IP 变化、厂商后台限制）。
 - **P3（按实测门槛）**：浏览器直连手机数据面（替换 Node 代理为主路径，代理保留为回退）；裸字节/裸 RGBA 传输优化。
 - **P4**：旧 Termux 手动指南降级为「备用路径」；可选 App 更新通道。
 
 ## 10. 风险与未验证（诚实清单）
 
-- **安卓 App 尚未移植/构建**：沙盒无 Android SDK；需要 GitHub Actions 或本地 Android Studio 编出 APK，真机行为未验证。
+- **安卓 App 已移植/构建，但真机行为仍未验证**：`mobile-node/` 已并入 main，沙盒无 Android SDK 故由 GitHub Actions 编出 Debug APK（已成功产出多版）；**扫码配对、模型自动同步、真机推理均未在真机跑通**，见 `docs/PATCH_REVIEW_V5_2026-12-26.md` 与 `docs/PATCH_REVIEW_V6_2026-12-26.md`。
 - **真机网络细节未验证**：CORS/Private Network Access 在真实手机局域网的兼容性、Windows 防火墙首次拦截 8766 入站（当前无弹窗引导）、不同 Wi-Fi 网段/AP 隔离导致配对失败（只给提示）。
 - **锁屏保活未验证**：不同厂商杀后台策略不同，依赖前台服务 + 电池白名单，真机需实测。
 - **IP 变化**：v1 不做 mDNS/自动发现；手机 IP 变化后需重新扫码（或重新打开 App 看新地址），后续可评估。
