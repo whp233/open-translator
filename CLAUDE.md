@@ -63,4 +63,5 @@ M0 度量 → M1 修图路由（白泡直填/纹理 MI-GAN/拟声只遮字）→
 - 已落地（2026-12-24，ADR-21）：OCR 后处理（ruby 读音/复读行/孤立单字清理 + 译文剥假名兜底）、标点闭环（`/api/translate` 对不一致框只修标点重译 1 次，严格更优才采纳）、质量门（覆盖率/标点一致率/假名残留/换行残留/噪声框，`node scripts/quality-report.mjs <project.json>`）、组字体接入 `FONT_FAMILIES` 栈；7 页测试稿质量门全过（标点 100%、残留 0、溢出 0/63）；单测 86 项全过。
 - 过渡期遗留：`worker/server.py` 仍可在 PC 跑 CTD/LaMa；旧 UI 分支 `feat/ui-redesign`/`redesign-ui` 已清理；`review/luna-ui-fixes` 的调度/手机等超范围功能未合入 main；**安卓工程已于 2026-12-26 并入 main**（`mobile-node/`，取自归档分支 `feat/phone-app-v1` 的 `mobile-node/`，21 个文件），CI 用 `.github/workflows/build-phone-apk.yml` 出 Debug APK（源码直接取主干，不再从分支 checkout）。
 - 未验证：空心字内部底色固定纯白、未按气泡底色自动取样；OCR/翻译缓存命中的真实收益未在真实 Key 上计量（沙箱无云端 Key，只验证了命中即不调模型这一分支）；MI-GAN 真机性能、XNNPACK 回落、裸 RGBA 交叉点、热降频曲线、白泡 CV 在真实页上的阈值校准、M2 验收目标「单页人工 ≤30 秒」（未计时实测）、手机扫码配对真机流程（安卓 App 已出包并装到真机，但**扫码配对与模型同步的真机链路未完成验证**；浏览器直连数据面未接入 `web/app.js`）。
+- 已落地（2026-12-26）：AI 汉化提示词明确授权「在忠实原意基础上适度润色与本地化」（可调整标点、用词、语序、语气，不得改意/遗漏/过度发挥）；默认翻译不再自动触发标点重译，仅显式传 `fixPunctuation: true` 才开启严格标点模式；质量门「标点对应率」改为参考指标不参与 PASS/FAIL（`docs/DECISIONS_2026-12-16.md` 2026-12-26 行）。
 - 诚实原则：报告与提交里区分“实测”“夹具校准”“未测”，不要混写。

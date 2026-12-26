@@ -3,7 +3,7 @@
  *
  * 以 7 页翻校测试稿为基准，在 M0 五指标之外补齐「无人值守」最容易翻车的四项：
  *  - 译文覆盖率：有原文且非保留拟声的框，是否都有译文；
- *  - 标点一致率：punct-lint 口径（全半角/省略号折叠），汉化组校对硬要求；
+ *  - 标点对应率：punct-lint 口径（全半角/省略号折叠），对照原文标点，仅作参考（翻译允许按中文习惯润色标点，不再作为硬门槛）；
  *  - 假名残留：译文里不应出现日文假名（OCR 振假名污染 / 模型漏译的明确信号）；
  *  - 换行残留：译文不应带 \n（排版层会把 \n 当强制换列）；
  *  - 噪声框：白泡 CV 候选里读出垃圾文字（一/二/中一…）却被当成台词译出的框。
@@ -105,14 +105,14 @@ export function evaluateProject(project, { gates = {} } = {}) {
   const punctConsistency = totals.punctTotal ? totals.punctOk / totals.punctTotal : 1;
   const gateRows = [
     { id: 'coverage', label: '译文覆盖率', value: coverage, display: pct(coverage), threshold: `≥ ${pct(g.coverageMin)}`, pass: coverage >= g.coverageMin },
-    { id: 'punct', label: '标点一致率', value: punctConsistency, display: pct(punctConsistency), threshold: `≥ ${pct(g.punctConsistencyMin)}`, pass: punctConsistency >= g.punctConsistencyMin },
+    { id: 'punct', label: '标点对应率（参考）', value: punctConsistency, display: pct(punctConsistency), threshold: `参考 ≥ ${pct(g.punctConsistencyMin)}`, pass: punctConsistency >= g.punctConsistencyMin, advisory: true },
     { id: 'kana', label: '假名残留框', value: totals.kanaBoxes, display: String(totals.kanaBoxes), threshold: `≤ ${g.kanaResidueMax}`, pass: totals.kanaBoxes <= g.kanaResidueMax },
     { id: 'newline', label: '换行残留框', value: totals.newlineBoxes, display: String(totals.newlineBoxes), threshold: `≤ ${g.newlineResidueMax}`, pass: totals.newlineBoxes <= g.newlineResidueMax },
     { id: 'noise', label: '噪声框', value: totals.noiseBoxes, display: String(totals.noiseBoxes), threshold: `≤ ${g.noiseBoxMax}`, pass: totals.noiseBoxes <= g.noiseBoxMax },
   ];
 
   return {
-    ok: gateRows.every((row) => row.pass),
+    ok: gateRows.filter((row) => !row.advisory).every((row) => row.pass),
     gates: gateRows,
     totals: { ...totals, coverage, punctConsistency },
     pages,
@@ -131,7 +131,7 @@ export function formatQualityReport(result) {
   lines.push('| 指标 | 实测 | 门槛 | 结果 |');
   lines.push('|---|---|---|---|');
   for (const row of result.gates) {
-    lines.push(`| ${row.label} | ${row.display} | ${row.threshold} | ${row.pass ? '✅ 通过' : '❌ 未过'} |`);
+    lines.push(`| ${row.label} | ${row.display} | ${row.threshold} | ${row.advisory ? '参考' : row.pass ? '✅ 通过' : '❌ 未过'} |`);
   }
   lines.push('');
   lines.push('## 逐页');

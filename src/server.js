@@ -728,13 +728,13 @@ export function createAppServer({
             baseUrl,
             model,
           });
-          // 标点闭环（ADR-21）：按 punct-lint 逐框核对，标点不一致的框只用「只修标点」
-          // 反馈重译 1 次；仅当新译文标点错误数严格减少才采纳，避免白花调用或越修越差。
+          // 标点闭环（ADR-21，现为可选的严格标点模式）：默认翻译允许按中文习惯润色标点，
+          // 不再自动按原文标点重译；仅当调用方显式传 fixPunctuation: true 时才启用。
           const firstPass = modelResult.translations || [];
           const mismatches = findPunctuationMismatches(missing, firstPass);
           punctStats.checked = firstPass.length;
           punctStats.mismatched = mismatches.length;
-          const retryEnabled = body.fixPunctuation !== false && process.env.OT_PUNCT_RETRY !== '0';
+          const retryEnabled = body.fixPunctuation === true && process.env.OT_PUNCT_RETRY !== '0';
           if (mismatches.length && retryEnabled) {
             punctStats.retried = mismatches.length;
             try {

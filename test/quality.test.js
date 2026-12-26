@@ -52,3 +52,24 @@ test('evaluateProject：五项质量门与逐页明细', () => {
   });
   assert.equal(strictOk.ok, true);
 });
+
+test('标点对应率仅作参考：标点不一致不再阻止质量门通过', () => {
+  const clean = {
+    sfxMode: 'translate',
+    pages: [
+      {
+        id: 'p1',
+        originalFilename: '01.jpg',
+        boxes: [
+          { id: 'b1', order: 1, source: 'bubble_cv', w: 0.15, h: 0.15, originalText: '行くぞ。', translatedText: '走吧！' },
+        ],
+      },
+    ],
+  };
+  const res = evaluateProject(clean);
+  assert.equal(res.totals.punctConsistency, 0);
+  const punctGate = res.gates.find((g) => g.id === 'punct');
+  assert.equal(punctGate.advisory, true);
+  assert.equal(res.ok, true);
+  assert.match(formatQualityReport(res), /标点对应率（参考）.*参考/);
+});
