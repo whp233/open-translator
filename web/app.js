@@ -4,6 +4,8 @@ import {
 } from './js/state.js';
 import { api, escapeHtml, loadImage, readFileAsDataUrl } from './js/api.js';
 import { pageReviewInfo, reviewBoxIds, pruneInvalidCandidateBoxes } from './js/page-status.js';
+import { STAGE_LABELS, planBatchExecution } from './js/batch-plan.js';
+import { resolvePreviewMode, stepPreviewIndex, computePreviewStageMetrics } from './js/preview-mode.js';
 import { hydrateIcons } from './js/icons.js';
 import { PRESETS, autoFitBoxFont, drawTypesetText } from './js/typeset.js';
 import { buildBubbleCollage } from './js/collage.js';
@@ -34,6 +36,31 @@ const els = {
   translatePageBtn: document.getElementById('translatePageBtn'),
   runAllBtn: document.getElementById('runAllBtn'),
   runBatchAllBtn: document.getElementById('runBatchAllBtn'),
+  openPreviewBtn: document.getElementById('openPreviewBtn'),
+  batchDialog: document.getElementById('batchDialog'),
+  closeBatchBtn: document.getElementById('closeBatchBtn'),
+  cancelBatchBtn: document.getElementById('cancelBatchBtn'),
+  confirmBatchBtn: document.getElementById('confirmBatchBtn'),
+  batchStageChecks: document.getElementById('batchStageChecks'),
+  batchScopeGroup: document.getElementById('batchScopeGroup'),
+  batchAutoDeps: document.getElementById('batchAutoDeps'),
+  batchForceRerun: document.getElementById('batchForceRerun'),
+  batchSummaryText: document.getElementById('batchSummaryText'),
+  batchWarnings: document.getElementById('batchWarnings'),
+  batchPagePreview: document.getElementById('batchPagePreview'),
+  mangaPreviewOverlay: document.getElementById('mangaPreviewOverlay'),
+  previewPageTitle: document.getElementById('previewPageTitle'),
+  previewPageCounter: document.getElementById('previewPageCounter'),
+  previewModePhoneBtn: document.getElementById('previewModePhoneBtn'),
+  previewModeWebBtn: document.getElementById('previewModeWebBtn'),
+  previewFitWidthBtn: document.getElementById('previewFitWidthBtn'),
+  previewFitHeightBtn: document.getElementById('previewFitHeightBtn'),
+  previewPrevBtn: document.getElementById('previewPrevBtn'),
+  previewNextBtn: document.getElementById('previewNextBtn'),
+  previewCloseBtn: document.getElementById('previewCloseBtn'),
+  previewScrollArea: document.getElementById('previewScrollArea'),
+  previewFrame: document.getElementById('previewFrame'),
+  previewCanvas: document.getElementById('previewCanvas'),
   detectParamsBtn: document.getElementById('detectParamsBtn'),
   segmentBtn: document.getElementById('segmentBtn'),
   fullPageOcrBtn: document.getElementById('fullPageOcrBtn'),
@@ -1060,33 +1087,182 @@ async function runPagePipeline(page = currentPage()) {
   return true;
 }
 
-async function runBatchAllPages() {
-  const pages = state.project?.pages || [];
-  if (!pages.length || runningBatch) return;
-  const pendingPages = pages.filter((p) => STAGE_KEYS.some((k) => !stageStatus(p)[k].done));
-  if (!pendingPages.length) {
-    showToast('全部页面均已处理完成', 'success');
+const batchSelectedIds = new Set();
+const previewState = { open: false, mode: 'web', fit: 'width' };
+
+function readBatchConfig() {
+  const selectedStages = Array.from(els.batchStageChecks?.querySelectorAll('input[type="checkbox"]:checked') || []).map((i) => i.value);
+  const scopeInput = els.batchScopeGroup?.querySelector('input[name="batchScope"]:checked');
+  const scope = scopeInput ? scopeInput.value : 'incomplete';
+  return {
+    pages: state.project?.pages || [],
+    selectedStages,
+    scope,
+    selectedPageIds: Array.from(batchSelectedIds),
+    autoIncludeDeps: Boolean(els.batchAutoDeps?.checked),
+    forceRerun: Boolean(els.batchForceRerun?.checked),
+    projectSfxMode: state.project?.sfxMode || 'translate',
+  };
+}
+
+function renderBatchPreview() {
+  if (!els.batchDialog) return;
+  const cfg = readBatchConfig();
+  const plan = planBatchExecution(cfg);
+  const s = plan.summary;
+  if (els.batchSummaryText) {
+    els.batchSummaryText.textContent = `可执行 ${s.runnablePages} 页 · 跳过 ${s.skippedPages} 页${s.noTextSkipped ? `（无对白 ${s.noTextSkipped}）` : ''}${s.blockedPages ? ` · 阻断 ${s.blockedPages} 页` : ''} · 共 ${s.totalStageRuns} 步`;
+  }
+  if (els.batchWarnings) {
+    if (s.warnings.length) {
+      els.batchWarnings.classList.remove('hidden');
+      els.batchWarnings.innerHTML = s.warnings.map((w) => `<div>• ${escapeHtml(w)}</div>`).join('');
+    } else {
+      els.batchWarnings.classList.add('hidden');
+      els.batchWarnings.innerHTML = '';
+    }
+  }
+  if (els.confirmBatchBtn) {
+    els.confirmBatchBtn.disabled = s.runnablePages === 0 || runningBatch;
+  }
+  if (!els.batchPagePreview) return;
+
+  const listPages = cfg.scope === 'selected'
+    ? cfg.pages.map((p, i) => plan.items.find((it) => it.pageId === p.id) || {
+        pageId: p.id, index: i, filename: p.originalFilename || `P${i + 1}`,
+        status: 'skip', reason: '未勾选', stagesToRun: [], autoAddedStages: [],
+      })
+    : plan.items;
+
+  if (!listPages.length) {
+    els.batchPagePreview.innerHTML = '<div class="batch-page-row"><span class="batch-page-name">当前范围下没有页面</span></div>';
     return;
   }
+  els.batchPagePreview.innerHTML = listPages.map((it) => {
+    const checked = batchSelectedIds.has(String(it.pageId)) ? 'checked' : '';
+    const cb = cfg.scope === 'selected'
+      ? `<input type="checkbox" data-batch-page="${escapeHtml(it.pageId)}" ${checked}>`
+      : '';
+    const label = it.status === 'run'
+      ? `将跑：${it.stagesToRun.map((k) => STAGE_LABELS[k]).join(' → ')}${it.autoAddedStages.length ? '（含补齐）' : ''}`
+      : escapeHtml(it.reason || '跳过');
+    return `<div class="batch-page-row">
+      <label class="batch-page-left">${cb}<span class="batch-page-name">P${it.index + 1} · ${escapeHtml(it.filename)}</span></label>
+      <span class="batch-page-meta ${it.status}">${label}</span>
+    </div>`;
+  }).join('');
+}
+
+function openBatchDialog() {
+  const pages = state.project?.pages || [];
+  if (!pages.length || runningBatch) {
+    showToast('工程里还没有可处理的页面', 'info');
+    return;
+  }
+  if (!batchSelectedIds.size && state.pageId) {
+    batchSelectedIds.add(String(state.pageId));
+  }
+  renderBatchPreview();
+  if (els.batchDialog && !els.batchDialog.open) els.batchDialog.showModal();
+}
+
+async function runStageByKey(page, stageKey, { forceRerun = false } = {}) {
+  if (stageKey === 'detect') return runDetectStage(page, { askOverwrite: false });
+  if (stageKey === 'ocr') return runOcrStage(page, { force: forceRerun });
+  if (stageKey === 'inpaint') return runInpaintStage(page);
+  if (stageKey === 'translate') return runTranslateStage(page);
+  return true;
+}
+
+async function executeBatchPlan(plan) {
+  const runnable = plan.items.filter((it) => it.status === 'run');
+  if (!runnable.length || runningBatch) return;
   runningBatch = true;
   renderPipeline();
   let doneCount = 0;
   try {
-    for (let i = 0; i < pendingPages.length; i++) {
-      const p = pendingPages[i];
+    for (let i = 0; i < runnable.length; i++) {
+      const it = runnable[i];
+      const p = (state.project?.pages || []).find((pg) => pg.id === it.pageId);
+      if (!p) continue;
       await selectPage(p.id);
-      showToast(`批量处理 (${i + 1}/${pendingPages.length})：${p.originalFilename}`, 'info', 2200);
-      const ok = await runPagePipeline(p);
-      if (!ok) {
-        showToast(`批量处理在 ${p.originalFilename} 暂停`, 'error');
-        break;
+      const stepLabels = it.stagesToRun.map((k) => STAGE_LABELS[k]).join(' → ');
+      showToast(`批量处理 (${i + 1}/${runnable.length})：${p.originalFilename}（${stepLabels}）`, 'info', 2400);
+      for (const stageKey of it.stagesToRun) {
+        const ok = await runStageByKey(p, stageKey, { forceRerun: plan.forceRerun });
+        if (!ok) {
+          showToast(`批量处理在 ${p.originalFilename} 的「${STAGE_LABELS[stageKey]}」暂停`, 'error');
+          return;
+        }
       }
       doneCount++;
     }
-    if (doneCount > 0) showToast(`批量处理完成 ${doneCount}/${pendingPages.length} 页`, 'success');
+    if (doneCount > 0) showToast(`批量处理完成 ${doneCount}/${runnable.length} 页`, 'success');
   } finally {
     runningBatch = false;
     renderPipeline();
+  }
+}
+
+async function runBatchAllPages() {
+  openBatchDialog();
+}
+
+function renderPreviewPage() {
+  if (!previewState.open || !els.mangaPreviewOverlay) return;
+  const pages = state.project?.pages || [];
+  const idx = pages.findIndex((p) => p.id === state.pageId);
+  const page = idx >= 0 ? pages[idx] : null;
+  if (els.previewPageTitle) els.previewPageTitle.textContent = page ? page.originalFilename : '未选择页面';
+  if (els.previewPageCounter) els.previewPageCounter.textContent = pages.length ? `${idx + 1} / ${pages.length}` : '0 / 0';
+  els.previewModePhoneBtn?.classList.toggle('active', previewState.mode === 'phone');
+  els.previewModeWebBtn?.classList.toggle('active', previewState.mode === 'web');
+  els.previewFitWidthBtn?.classList.toggle('active', previewState.fit === 'width');
+  els.previewFitHeightBtn?.classList.toggle('active', previewState.fit === 'height');
+  if (els.previewScrollArea) els.previewScrollArea.dataset.mode = previewState.mode;
+  if (els.previewFrame) els.previewFrame.dataset.mode = previewState.mode;
+  if (!page || !state.rawImg || !els.previewCanvas) return;
+
+  canvas.renderCompositeNow(els.previewCanvas, true);
+  const metrics = computePreviewStageMetrics({
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    imageWidth: els.previewCanvas.width || state.rawImg.naturalWidth,
+    imageHeight: els.previewCanvas.height || state.rawImg.naturalHeight,
+    mode: previewState.mode,
+    fit: previewState.fit,
+  });
+  if (els.previewFrame) {
+    els.previewFrame.style.width = `${metrics.displayWidth}px`;
+    els.previewFrame.style.maxWidth = '100%';
+  }
+}
+
+function openPreviewMode() {
+  if (!currentPage()) {
+    showToast('请先选择或上传页面', 'info');
+    return;
+  }
+  previewState.open = true;
+  els.mangaPreviewOverlay?.classList.remove('hidden');
+  if (els.previewScrollArea) els.previewScrollArea.scrollTop = 0;
+  renderPreviewPage();
+}
+
+function closePreviewMode() {
+  previewState.open = false;
+  els.mangaPreviewOverlay?.classList.add('hidden');
+}
+
+async function stepPreviewPage(delta) {
+  const pages = state.project?.pages || [];
+  if (!pages.length) return;
+  const idx = pages.findIndex((p) => p.id === state.pageId);
+  const next = stepPreviewIndex(idx, delta, pages.length);
+  if (next >= 0 && next < pages.length) {
+    await selectPage(pages[next].id);
+    if (els.previewScrollArea) els.previewScrollArea.scrollTop = 0;
+    renderPreviewPage();
   }
 }
 
@@ -1569,7 +1745,54 @@ function bindEvents() {
   els.runAllBtn.addEventListener('click', () => runPagePipeline());
   els.runBatchAllBtn.addEventListener('click', () => {
     document.getElementById('batchPop').open = false;
-    runBatchAllPages();
+    openBatchDialog();
+  });
+  els.closeBatchBtn?.addEventListener('click', () => els.batchDialog?.close());
+  els.cancelBatchBtn?.addEventListener('click', () => els.batchDialog?.close());
+  els.batchStageChecks?.addEventListener('change', renderBatchPreview);
+  els.batchAutoDeps?.addEventListener('change', renderBatchPreview);
+  els.batchForceRerun?.addEventListener('change', renderBatchPreview);
+  els.batchScopeGroup?.addEventListener('change', (e) => {
+    if (e.target?.value === 'completed' && els.batchForceRerun) {
+      els.batchForceRerun.checked = true;
+    }
+    renderBatchPreview();
+  });
+  els.batchPagePreview?.addEventListener('change', (e) => {
+    const pid = e.target?.dataset?.batchPage;
+    if (!pid) return;
+    if (e.target.checked) batchSelectedIds.add(String(pid));
+    else batchSelectedIds.delete(String(pid));
+    renderBatchPreview();
+  });
+  els.confirmBatchBtn?.addEventListener('click', async () => {
+    const plan = planBatchExecution(readBatchConfig());
+    els.batchDialog?.close();
+    await executeBatchPlan(plan);
+  });
+
+  els.openPreviewBtn?.addEventListener('click', () => openPreviewMode());
+  els.previewCloseBtn?.addEventListener('click', () => closePreviewMode());
+  els.previewPrevBtn?.addEventListener('click', () => stepPreviewPage(-1));
+  els.previewNextBtn?.addEventListener('click', () => stepPreviewPage(1));
+  els.previewModePhoneBtn?.addEventListener('click', () => {
+    previewState.mode = resolvePreviewMode('phone');
+    renderPreviewPage();
+  });
+  els.previewModeWebBtn?.addEventListener('click', () => {
+    previewState.mode = resolvePreviewMode('web');
+    renderPreviewPage();
+  });
+  els.previewFitWidthBtn?.addEventListener('click', () => {
+    previewState.fit = 'width';
+    renderPreviewPage();
+  });
+  els.previewFitHeightBtn?.addEventListener('click', () => {
+    previewState.fit = 'height';
+    renderPreviewPage();
+  });
+  window.addEventListener('resize', () => {
+    if (previewState.open) renderPreviewPage();
   });
 
   els.fullPageOcrBtn.addEventListener('click', async () => {
@@ -2020,7 +2243,7 @@ function bindEvents() {
     const page = currentPage();
     if (!btn || !box || !page) return;
     const beforeBoxes = cloneBoxes(page.boxes);
-    box.textStyle = btn.datasettextstyle;
+    box.textStyle = btn.dataset.textstyle;
     history.push({
       type: 'boxes',
       before: beforeBoxes,
@@ -2279,12 +2502,18 @@ function bindEvents() {
   // Global Keyboard Shortcuts
   const TOOL_KEYS = { v: 'select', h: 'hand', r: 'draw', b: 'brush', s: 'clone', e: 'eraser', u: 'region-undo' };
   const inInput = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
-  const anyDialogOpen = () => els.settingsDialog.open || els.detectParamsDialog.open || els.helpDialog.open || document.getElementById('modalDialog').open;
+  const anyDialogOpen = () => els.settingsDialog.open || els.detectParamsDialog.open || els.helpDialog.open || els.batchDialog?.open || document.getElementById('modalDialog').open;
 
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       saveProjectNow();
+      return;
+    }
+    if (previewState.open) {
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') { e.preventDefault(); closePreviewMode(); return; }
+      if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'k') { e.preventDefault(); stepPreviewPage(-1); return; }
+      if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'j') { e.preventDefault(); stepPreviewPage(1); return; }
       return;
     }
     if (anyDialogOpen()) return;
@@ -2345,6 +2574,14 @@ function bindEvents() {
           return;
         }
         if (k === 'j' || k === 'k') { e.preventDefault(); stepSelectedBox(k === 'j' ? 1 : -1); return; }
+        if (k === 'p') { e.preventDefault(); openPreviewMode(); return; }
+        if (k === 'f') {
+          e.preventDefault();
+          const page = currentPage();
+          const targetId = state.selectedBoxId || page?.boxes?.[0]?.id;
+          if (targetId) selectBoxById(targetId, { center: true });
+          return;
+        }
         if (k === 'q') { e.preventDefault(); reviewMarkCurrent('question'); return; }
         if (k === 'a') {
           e.preventDefault();

@@ -61,21 +61,25 @@ function tryParseHtmlTableCollage(text, boxIds) {
  * 2) `[#1]` / `#1` / `【#1】` 编号标记
  * 3) 兼容 DeepSeek OCR 偶尔输出的 HTML `<table>` 表格结构
  */
-export function parseCollageOcrText(rawText, boxIds = []) {
+export function parseCollageOcrText(rawText, boxIds = [], opts = {}) {
   const raw = String(rawText || '')
     .replace(/<[｜|]ref[｜|]>[\s\S]*?<[｜|]\/ref[｜|]>\s*<[｜|]box[｜|]>[\s\S]*?<[｜|]\/box[｜|]>/g, '\n')
     .replace(/\r\n/g, '\n')
     .trim();
 
   if (!raw || boxIds.length === 0) return [];
+  const orders = Array.isArray(opts.boxOrders) && opts.boxOrders.length === boxIds.length
+    ? opts.boxOrders.map((n, i) => Number(n) || i + 1)
+    : boxIds.map((_, i) => i + 1);
+  const validOrders = new Set(orders);
 
   // 1. 先检查是否被 OCR 识别成了 HTML 表格
   const tableMap = tryParseHtmlTableCollage(raw, boxIds);
   if (tableMap) {
     return boxIds.map((id, idx) => ({
       id,
-      order: idx + 1,
-      text: tableMap.get(idx + 1) || '',
+      order: orders[idx],
+      text: tableMap.get(orders[idx]) || tableMap.get(idx + 1) || '',
     }));
   }
 
@@ -87,7 +91,7 @@ export function parseCollageOcrText(rawText, boxIds = []) {
   let m;
   while ((m = markerRegex.exec(cleaned)) !== null) {
     const num = Number(m[1] || m[2] || m[3] || m[4]);
-    if (num >= 1 && num <= boxIds.length) {
+    if (validOrders.has(num)) {
       hits.push({ num, start: m.index, contentStart: markerRegex.lastIndex });
     }
   }
@@ -103,19 +107,22 @@ export function parseCollageOcrText(rawText, boxIds = []) {
       }
     }
   } else {
-    // 3. 兜底按空行分段映射
+    // 3. 严格兜底：只有无编号空行段数与气泡数完全相等时才按顺序映射，
+    //    数量不一致时绝不猜测归属，防止串框错位。
     const paras = cleaned
       .split(/\n{2,}/)
       .map((s) => s.trim())
       .filter(Boolean);
-    paras.forEach((p, idx) => {
-      if (idx < boxIds.length) byOrder.set(idx + 1, p);
-    });
+    if (paras.length === boxIds.length) {
+      paras.forEach((p, idx) => {
+        byOrder.set(orders[idx], p);
+      });
+    }
   }
 
   return boxIds.map((id, idx) => ({
     id,
-    order: idx + 1,
-    text: byOrder.get(idx + 1) || '',
+    order: orders[idx],
+    text: byOrder.get(orders[idx]) || '',
   }));
 }

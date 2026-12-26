@@ -95,30 +95,61 @@ const AWKWARD_LINE_END = new Set(Array.from('在把被对向从到与和跟同�
    - 横排：保持水平形态，只做「连续标点挤压」
    ============================================================ */
 
-export const PUNCT_CLASS = { NORMAL: 'normal', ROTATE: 'rotate', CORNER: 'corner' };
+export const PUNCT_CLASS = { NORMAL: 'normal', ROTATE: 'rotate', CORNER: 'corner', UPRIGHT: 'upright' };
 
-// 竖排需要转 90° 的字形：成对引号、括号、书名号、破折号等
-const ROTATE_PUNCT = new Set(Array.from('「」『』()（）［］[]｛｝{}〈〉《》【】〔〕〖〗｟｠…‥—―–〜～ｰ－_＝＝'));
+// 竖排需要转 90° 的字形：成对引号、括号、书名号、破折号、波浪号等
+const ROTATE_PUNCT = new Set(Array.from('「」『』“”‘’()（）［］[]｛｝{}〈〉《》【】〔〕〖〗｟｠…‥—―–〜～ｰ－_＝＝'));
 // 竖排需要贴到字格右上角的句读点
-const CORNER_PUNCT = new Set(Array.from('、。，．：；！？'));
+const CORNER_PUNCT = new Set(Array.from('、。，．：；'));
+// 竖排正立居中的感叹/问号（避免被推到右上角造成悬空感）
+const UPRIGHT_PUNCT = new Set(Array.from('！？!?'));
 // 句读点中允许挤成半格的（句号/逗号/顿号/冒号/分号）；！？保留整格，避免读感变形
 const CORNER_HALF = new Set(Array.from('、。，．：；'));
-// 开 / 闭括号：开括号贴字格右上，闭括号贴右下
-const OPEN_PUNCT = new Set(Array.from('「『（［｛〈《【〔〖｟([{<「'));
-const CLOSE_PUNCT = new Set(Array.from('」』）］｝〉》】〕〗｠)]}>」'));
-// 竖排专用 Unicode 呈现形（字体缺字时自动回退到旋转）
+// 开 / 闭括号与引号：开括号贴字格右上，闭括号贴右下
+const OPEN_PUNCT = new Set(Array.from('「『“‘（［｛〈《【〔〖｟([{<'));
+const CLOSE_PUNCT = new Set(Array.from('」』”’）］｝〉》】〕〗｠)]}>'));
+// 竖排专用 Unicode 呈现形（已按 Unicode 码位逐项校验；字体缺字时自动回退到旋转）
 export const VERTICAL_FORMS = {
-  '、': '︐', '。': '︑', '，': '︒', '：': '︓', '；': '︔', '！': '︕', '？': '︖',
-  '…': '︙', '～': '︟', '—': '︱',
-  '（': '︵', '）': '︶', '｛': '︷', '｝': '︸',
-  '《': '︻', '》': '︼', '〔': '︽', '〕': '︾', '【': '︿', '】': '﹀',
-  '「': '﹁', '」': '﹂', '『': '﹃', '』': '﹄',
+  '、': '︑', // U+FE11 vertical ideographic comma
+  '。': '︒', // U+FE12 vertical ideographic full stop
+  '，': '︐', // U+FE10 vertical comma
+  '：': '︓', // U+FE13 vertical colon
+  '；': '︔', // U+FE14 vertical semicolon
+  '！': '︕', // U+FE15 vertical exclamation mark
+  '？': '︖', // U+FE16 vertical question mark
+  '…': '︙', // U+FE19 vertical horizontal ellipsis
+  '‥': '︰', // U+FE30 vertical two dot leader
+  '—': '︱', // U+FE31 vertical em dash
+  '―': '︱', // U+FE31 vertical em dash fallback
+  '（': '︵', // U+FE35 vertical left parenthesis
+  '）': '︶', // U+FE36 vertical right parenthesis
+  '｛': '︷', // U+FE37 vertical left curly bracket
+  '｝': '︸', // U+FE38 vertical right curly bracket
+  '〔': '︹', // U+FE39 vertical left tortoise shell bracket
+  '〕': '︺', // U+FE3A vertical right tortoise shell bracket
+  '【': '︻', // U+FE3B vertical left black lenticular bracket
+  '】': '︼', // U+FE3C vertical right black lenticular bracket
+  '《': '︽', // U+FE3D vertical left double angle bracket
+  '》': '︾', // U+FE3E vertical right double angle bracket
+  '〈': '︿', // U+FE3F vertical left angle bracket
+  '〉': '﹀', // U+FE40 vertical right angle bracket
+  '「': '﹁', // U+FE41 vertical left corner bracket
+  '」': '﹂', // U+FE42 vertical right corner bracket
+  '『': '﹃', // U+FE43 vertical left white corner bracket
+  '』': '﹄', // U+FE44 vertical right white corner bracket
+  '［': '﹇', // U+FE47 vertical left square bracket
+  '］': '﹈', // U+FE48 vertical right square bracket
+  '“': '﹁', // 中文竖排双引号映射为直角引号
+  '”': '﹂',
+  '‘': '﹃', // 中文竖排单引号映射为白直角引号
+  '’': '﹄',
 };
 
 /** 判断一个字符的标点类别（横竖排共用分类表，落位规则按排向区分）。 */
 export function classifyPunct(ch) {
   const c = Array.from(String(ch || ''))[0] || '';
   if (!c) return PUNCT_CLASS.NORMAL;
+  if (UPRIGHT_PUNCT.has(c)) return PUNCT_CLASS.UPRIGHT;
   if (CORNER_PUNCT.has(c)) return PUNCT_CLASS.CORNER;
   if (ROTATE_PUNCT.has(c)) return PUNCT_CLASS.ROTATE;
   return PUNCT_CLASS.NORMAL;
@@ -191,7 +222,10 @@ export function tokenizeText(text) {
       continue;
     }
     const pair = chars.slice(i, i + 2).join('');
-    if (pair === '！？' || pair === '!?' || pair === '!!' || pair === '??') {
+    if (
+      pair === '！？' || pair === '？！' || pair === '！！' || pair === '？？'
+      || pair === '!?' || pair === '?!' || pair === '!!' || pair === '??'
+    ) {
       tokens.push({ text: pair, kind: 'pair', start: pos, end: pos + pair.length });
       pos += pair.length;
       i += 2;
@@ -725,6 +759,21 @@ function isHollowToken(st, tok, ranges) {
   return tokenIsEmphasis(tok, ranges);
 }
 
+/** 计算矩形气泡的安全排版区域（自适应留白：避免小框被过度压缩，大框保留弧线缓冲）。 */
+export function computeSafeTextBox(bw, bh, writingMode = 'vertical') {
+  const vertical = writingMode !== 'horizontal';
+  const padRatioX = vertical ? 0.12 : 0.14;
+  const padRatioY = vertical ? 0.14 : 0.12;
+  const padX = Math.min(24, Math.max(6, bw * padRatioX));
+  const padY = Math.min(24, Math.max(6, bh * padRatioY));
+  return {
+    padX,
+    padY,
+    usableW: Math.max(12, bw - padX),
+    usableH: Math.max(12, bh - padY),
+  };
+}
+
 function drawTypesetTextRect(c, box, canvasW, canvasH, scale = 1) {
   const bx = box.x * canvasW;
   const by = box.y * canvasH;
@@ -738,8 +787,17 @@ function drawTypesetTextRect(c, box, canvasW, canvasH, scale = 1) {
   const rotation = st.rotation * (Math.PI / 180);
   let overflow = false;
   const ranges = st.textStyle === 'mixed' ? emphasisRanges(text, st.emphasisText) : [];
+  const vertical = box.writingMode === 'vertical';
+  const safeBox = computeSafeTextBox(bw, bh, vertical ? 'vertical' : 'horizontal');
+  const clipPad = Math.max(2, Math.ceil((st.strokeWidth || 0) * scale));
 
   c.save();
+  // 防串框硬裁剪：文字溢出时绝不越界覆盖相邻气泡或画面线条
+  if (typeof c.beginPath === 'function' && typeof c.rect === 'function' && typeof c.clip === 'function') {
+    c.beginPath();
+    c.rect(bx - clipPad, by - clipPad, bw + clipPad * 2, bh + clipPad * 2);
+    c.clip();
+  }
   c.translate(bx + bw / 2, by + bh / 2);
   if (rotation !== 0) c.rotate(rotation);
   const baseFont = `${st.weight} ${fontSize}px ${st.fontCss}`;
@@ -748,7 +806,6 @@ function drawTypesetTextRect(c, box, canvasW, canvasH, scale = 1) {
   c.textBaseline = 'middle';
   c.lineJoin = 'round';
 
-  const vertical = box.writingMode === 'vertical';
   const measure = (t) => {
     c.font = baseFont;
     return c.measureText(t).width;
@@ -761,7 +818,7 @@ function drawTypesetTextRect(c, box, canvasW, canvasH, scale = 1) {
       writingMode: 'vertical',
       fontSize,
       lineHeight: st.lineHeight,
-      maxAdvance: Math.max(charStep, bh - 8 * scale),
+      maxAdvance: Math.max(charStep, safeBox.usableH),
       measure,
     });
     const { lines: cols, lineStep } = layout;
@@ -831,7 +888,7 @@ function drawTypesetTextRect(c, box, canvasW, canvasH, scale = 1) {
       writingMode: 'horizontal',
       fontSize,
       lineHeight: st.lineHeight,
-      maxAdvance: Math.max(fontSize, bw - 8 * scale),
+      maxAdvance: Math.max(fontSize, safeBox.usableW),
       measure,
     });
     const { lines, lineStep } = layout;
@@ -882,12 +939,10 @@ function fitsInsideBox(box, fontSize, bw, bh) {
   const text = String(box.translatedText || '').trim();
   if (!text) return true;
   const st = resolveBoxStyle(box);
-  // 漫画椭圆气泡内安全留白（四角贴边留 16% 缓冲，避免文字压到气泡弧线框）
-  const padX = Math.max(12, bw * 0.16);
-  const padY = Math.max(12, bh * 0.16);
-  const usableW = Math.max(fontSize, bw - padX);
-  const usableH = Math.max(fontSize, bh - padY);
   const vertical = box.writingMode === 'vertical';
+  const safe = computeSafeTextBox(bw, bh, vertical ? 'vertical' : 'horizontal');
+  const usableW = Math.max(fontSize, safe.usableW);
+  const usableH = Math.max(fontSize, safe.usableH);
 
   if (measureCtx) measureCtx.font = `${st.weight} ${fontSize}px ${st.fontCss}`;
   const measure = measureCtx
@@ -912,8 +967,11 @@ function autoFitBoxFontRect(box, imgW, imgH) {
   if (!txt || !imgW || !imgH) return;
   const bw = box.w * imgW;
   const bh = box.h * imgH;
-  const presetCap = (box.preset === 'shout' || box.preset === 'sfx') ? 36 : 26;
-  const maxTry = Math.min(presetCap, Math.max(16, Math.round(Math.min(bw, bh) * 0.4)));
+  const minDim = Math.min(bw, bh);
+  // 自适应上限：常规对话气泡在大框时允许稍大字号以匹配中文阅读舒适度，不再硬卡 26px
+  const baseCap = (box.preset === 'shout' || box.preset === 'sfx') ? 40 : 30;
+  const sizeCap = minDim >= 200 ? baseCap + 6 : baseCap;
+  const maxTry = Math.min(sizeCap, Math.max(14, Math.round(minDim * 0.42)));
   let chosen = 12;
   for (let fs = maxTry; fs >= 12; fs--) {
     if (fitsInsideBox(box, fs, bw, bh)) {
@@ -1106,6 +1164,12 @@ function drawTypesetTextShape(c, box, canvasW, canvasH, scale = 1) {
     }
   }
 
+  const clipPad = Math.max(2, Math.ceil((st.strokeWidth || 0) * scale));
+  if (typeof c.beginPath === 'function' && typeof c.rect === 'function' && typeof c.clip === 'function') {
+    c.beginPath();
+    c.rect(bx - clipPad, by - clipPad, bw + clipPad * 2, bh + clipPad * 2);
+    c.clip();
+  }
   c.translate(bx + bw / 2, by + bh / 2);
   if (rotation !== 0) c.rotate(rotation);
   c.lineJoin = 'round';

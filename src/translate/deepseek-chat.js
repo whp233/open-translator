@@ -1,4 +1,5 @@
 import { stripKanaFromTranslation } from '../ocr/postprocess.js';
+import { buildLayoutDirectorInstruction, parseLayoutIntent } from '../../web/js/llm-layout-director.js';
 
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const DEFAULT_MODEL = 'deepseek-chat';
@@ -80,6 +81,7 @@ export function buildTranslationSystemPrompt({
   workContext = '',
   projectName = '',
   stylePrompt = '',
+  layoutDirector = false,
 } = {}) {
   const contextHint = [workContext, projectName].filter(Boolean).join(' / ');
   return [
@@ -101,10 +103,69 @@ export function buildTranslationSystemPrompt({
     '5. 不要输出用于特殊效果的全角编码字母（如 Ｑ/Ｗ/Ｅ/Ｒ/Ａ/Ｓ/Ｄ/Ｆ/Ｚ/Ｘ/１/２ 等）；斜感叹号、心形等特殊符号由排版侧处理，译文用标准标点表达即可。',
     '6. translations 数组必须与输入 bubbles 数组逐项一一对应、顺序完全一致，数量相等，不得合并、拆分、跳过或调换任何条目。',
     '7. 必须严格输出合法 JSON 对象，结构为：{"translations":[{"id":"气泡ID","text":"译文","note":"可选校对备注，无则留空"}]}。',
+    layoutDirector ? buildLayoutDirectorInstruction() : '',
     stylePrompt ? `补充风格要求：${stylePrompt}` : '',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * 严格按 ID 映射模型返回的译文条目（根除多气泡「串框」）：
+ * - 绝不在 ID 缺失/重复/错乱时回退到数组下标对齐；
+ * - 仅采纳 id 精确命中输入气泡且不重复的条目；
+ * - 缺失或无效条目留空并记录在 alignment 元数据中，供上层告警或单框补翻。
+ */
+export function mapTranslationsById(activeBoxes, rawTranslations, { layoutDirector = false } = {}) {
+  const inputIds = new Set((activeBoxes || []).map((b) => String(b.id)));
+  const byId = new Map();
+  const duplicateIds = [];
+  const invalidItems = [];
+
+  for (const item of Array.isArray(rawTranslations) ? rawTranslations : []) {
+    if (!item || item.id === undefined || item.id === null || String(item.id).trim() === '') {
+      invalidItems.push({ reason: 'missing_id', item });
+      continue;
+    }
+    const id = String(item.id).trim();
+    if (!inputIds.has(id)) {
+      invalidItems.push({ reason: 'unknown_id', id });
+      continue;
+    }
+    if (byId.has(id)) {
+      duplicateIds.push(id);
+      continue;
+    }
+    byId.set(id, item);
+  }
+
+  const unmatchedIds = [];
+  const mapped = (activeBoxes || []).map((box) => {
+    const id = String(box.id);
+    const item = byId.get(id);
+    if (!item) unmatchedIds.push(id);
+    const entry = {
+      id,
+      text: String(item?.text || ''),
+      note: String(item?.note || ''),
+    };
+    if (layoutDirector && item) {
+      entry.layoutIntent = parseLayoutIntent(item, entry.text);
+    }
+    return entry;
+  });
+
+  return {
+    mapped,
+    alignment: {
+      mode: 'strict_id',
+      total: activeBoxes.length,
+      matched: byId.size,
+      unmatchedIds,
+      duplicateIds,
+      invalidCount: invalidItems.length,
+    },
+  };
 }
 
 /**
@@ -119,6 +180,7 @@ export async function translateMangaBoxes({
   projectName = '',
   stylePrompt = '',
   fixHint = '',
+  layoutDirector = false,
   sourceLang = '日语',
   targetLang = '简体中文',
   apiKey,
@@ -150,6 +212,7 @@ export async function translateMangaBoxes({
     workContext,
     projectName,
     stylePrompt,
+    layoutDirector,
   });
 
   const inputPayload = {
@@ -227,36 +290,7 @@ export async function translateMangaBoxes({
     const parsed = extractJsonObject(content);
     const translations = Array.isArray(parsed.translations) ? parsed.translations : [];
 
-    // 双保险映射：id 优先，校验不过才退回按下标对齐。
-    const inputIds = new Set(activeBoxes.map((b) => String(b.id)));
-    const returned = translations.filter((item) => item && item.id != null);
-    const idEchoValid =
-      returned.length > 0 &&
-      returned.length === translations.length &&
-      new Set(returned.map((item) => String(item.id))).size === returned.length &&
-      returned.every((item) => inputIds.has(String(item.id)));
-
-    let mapped;
-    if (idEchoValid) {
-      const byId = new Map(returned.map((item) => [String(item.id), item]));
-      mapped = activeBoxes.map((box) => {
-        const item = byId.get(String(box.id));
-        return {
-          id: String(box.id),
-          text: String(item?.text || ''),
-          note: String(item?.note || ''),
-        };
-      });
-    } else {
-      mapped = activeBoxes.map((box, idx) => {
-        const item = idx < translations.length ? translations[idx] : null;
-        return {
-          id: String(box.id),
-          text: String(item?.text || ''),
-          note: String(item?.note || ''),
-        };
-      });
-    }
+    const { mapped, alignment } = mapTranslationsById(activeBoxes, translations, { layoutDirector });
 
     // 汉化组交接格式：译文不保留模型自带的换行（教程要求「译文断句由排版/嵌字按气泡重断」，
     // 译文里的 \n 在排版引擎里代表强制换列，会让「按列换行」的日文原文把中文译文切碎）。
@@ -270,6 +304,7 @@ export async function translateMangaBoxes({
     return {
       translations: normalized,
       usage: data.usage || null,
+      alignment,
     };
   } finally {
     clearTimeout(timer);
