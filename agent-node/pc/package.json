@@ -1,0 +1,16 @@
+{
+  "name": "agent-node-pc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "手机执行节点·电脑端 broker + CLI（零依赖）",
+  "bin": {
+    "agent-node": "./agent-node.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

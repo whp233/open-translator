@@ -1,0 +1,55 @@
+name: build-agent-node-apk
+
+# Agent 节点 App（agent-node/android）Debug APK 出包。
+# 手机端协议见 agent-node/pc/agent-node.mjs 顶部注释；电脑端零依赖 Node。
+# 这个工作流只构建 agent-node/android 工程，不影响 OT 计算节点（mobile-node/）。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-agent-node-apk.yml"
+      - "agent-node/android/**"
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # ubuntu-latest 镜像自带 Android SDK（ANDROID_HOME 已设）。
+      - name: Ensure Android SDK components (platform 36)
+        run: |
+          set -e
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SM" ]; then SM="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)"; fi
+          echo "sdkmanager: $SM"
+          yes | sudo "$SM" --licenses >/dev/null 2>&1 || true
+          sudo "$SM" "platforms;android-36" "build-tools;36.0.0"
+          test -d "$ANDROID_HOME/platforms/android-36"
+          test -d "$ANDROID_HOME/build-tools/36.0.0"
+
+      - name: Build debug APK
+        working-directory: agent-node/android
+        env:
+          # runner 家目录不可写，AGP 的 android 用户目录重定向到可写路径
+          ANDROID_USER_HOME: ${{ runner.temp }}/android-user-home
+        run: |
+          mkdir -p "$ANDROID_USER_HOME"
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-node-debug-apk
+          path: agent-node/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
