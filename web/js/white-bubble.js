@@ -7,7 +7,8 @@
  *  - 否则 → texture（交给 MI-GAN / LaMa 等模型，不在浏览器硬修）
  *  - 拟声框（preset=sfx 或 sfxMode=keep）→ 只遮字路由，不直填
  *
- * 直填只改框内 88% 椭圆内的深色墨迹像素，保留气泡黑边与白描边环。
+ * 直填区域优先使用气泡真实形状（shape.polygon → shape.profile），
+ * 没有形状信息的手动画框/老工程才回退到框内 88% 椭圆；只替换内部深色墨迹，保留气泡黑边与白描边环。
  */
 
 const DEFAULTS = {
@@ -32,6 +33,94 @@ export function boxRectPx(box, W, H) {
 
 function lumaAt(data, idx) {
   return data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114;
+}
+
+/**
+ * 生成框内可填充区域掩码（rect 局部坐标，1 = 气泡内部）。优先级：
+ *  1) shape.polygon：segment.py 从气泡白色区域提取的真实外轮廓（页面归一化坐标），
+ *     覆盖整个气泡内部（包括文字墨迹造成的洞），圆角/矩形/爆炸框都能贴合；
+ *  2) shape.profile：无多边形时的形状回退（yTop/yBot 列剖面），比椭圆贴合但自带安全边距；
+ *  3) 旧版 88% 椭圆：无形状信息的手动画框 / 老工程兼容。
+ * kind === 'none'（压在画面上的自由文字）不走多边形，避免误擦邻近分镜线或人物线条。
+ */
+export function buildBoxInteriorMask(box, rect, opts = {}) {
+  const w = Math.max(1, Math.round(Number(rect?.w) || 1));
+  const h = Math.max(1, Math.round(Number(rect?.h) || 1));
+  const out = new Uint8Array(w * h);
+  const shape = box?.shape || {};
+  const W = Number(opts.W) || 0;
+  const H = Number(opts.H) || 0;
+  const rx0 = Number(rect?.x) || 0;
+  const ry0 = Number(rect?.y) || 0;
+
+  // 1) 真实气泡多边形（扫描线 + 奇偶规则）
+  const poly = shape.polygon;
+  if (shape.kind !== 'none' && Array.isArray(poly) && poly.length >= 3 && W > 0 && H > 0) {
+    const pts = [];
+    for (const p of poly) {
+      const px = Number(Array.isArray(p) ? p[0] : p?.x) * W - rx0;
+      const py = Number(Array.isArray(p) ? p[1] : p?.y) * H - ry0;
+      if (Number.isFinite(px) && Number.isFinite(py)) pts.push([px, py]);
+    }
+    if (pts.length >= 3) {
+      let filled = 0;
+      const n = pts.length;
+      const xs = [];
+      for (let y = 0; y < h; y++) {
+        const py = y + 0.5;
+        xs.length = 0;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          const [x1, y1] = pts[j];
+          const [x2, y2] = pts[i];
+          if ((y1 <= py && y2 > py) || (y2 <= py && y1 > py)) {
+            xs.push(x1 + (py - y1) * (x2 - x1) / (y2 - y1));
+          }
+        }
+        if (xs.length < 2) continue;
+        xs.sort((a, b) => a - b);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          const x0 = Math.max(0, Math.ceil(xs[k] - 0.5));
+          const x1 = Math.min(w - 1, Math.floor(xs[k + 1] - 0.5));
+          for (let x = x0; x <= x1; x++) { out[y * w + x] = 1; filled++; }
+        }
+      }
+      if (filled > 0) return { mask: out, source: 'polygon' };
+    }
+  }
+
+  // 2) 形状剖面回退
+  const prof = shape.profile;
+  if (prof && prof.w > 0 && prof.h > 0 && Array.isArray(prof.yTop) && Array.isArray(prof.yBot) && prof.yTop.length && prof.yBot.length) {
+    const step = Math.max(1, Number(prof.step) || 2);
+    const sx = Number(prof.w) / w;
+    const sy = Number(prof.h) / h;
+    let filled = 0;
+    for (let y = 0; y < h; y++) {
+      const py = (y + 0.5) * sy;
+      for (let x = 0; x < w; x++) {
+        const col = Math.floor(((x + 0.5) * sx) / step);
+        if (col < 0 || col >= prof.yTop.length || col >= prof.yBot.length) continue;
+        const a = prof.yTop[col];
+        const b = prof.yBot[col];
+        if (!(a >= 0) || !(b > a)) continue;
+        if (py >= a && py <= b) { out[y * w + x] = 1; filled++; }
+      }
+    }
+    if (filled > 0) return { mask: out, source: 'profile' };
+  }
+
+  // 3) 旧版 88% 椭圆回退
+  const inset = Number(opts.insetRatio) || DEFAULTS.insetRatio;
+  const cx = w / 2, cy = h / 2;
+  const rx = Math.max(1, (w / 2) * inset), ry = Math.max(1, (h / 2) * inset);
+  for (let y = 0; y < h; y++) {
+    const dy = (y + 0.5 - cy) / ry;
+    for (let x = 0; x < w; x++) {
+      const dx = (x + 0.5 - cx) / rx;
+      if (dx * dx + dy * dy <= 1) out[y * w + x] = 1;
+    }
+  }
+  return { mask: out, source: 'ellipse' };
 }
 
 function isSfxBox(box, projectSfxMode = 'translate') {
@@ -91,27 +180,24 @@ export function analyzeBubble(data, W, H, box, opts = {}) {
 }
 
 /**
- * 纯白气泡直填：把框内 88% 椭圆中的墨迹像素替换为背景白色。
- * 直接修改传入的 ImageData（RGBA）。
+ * 纯白气泡直填：在气泡真实形状（无形状信息时回退 88% 椭圆）内，
+ * 把深色墨迹像素替换为背景白色。直接修改传入的 ImageData（RGBA）。
  */
 export function directFillFlatBox(imageData, W, H, box, opts = {}) {
   const cfg = { ...DEFAULTS, ...opts };
   const data = imageData.data;
   const rect = boxRectPx(box, W, H);
-  const cx = rect.x + rect.w / 2;
-  const cy = rect.y + rect.h / 2;
-  const rx = (rect.w / 2) * cfg.insetRatio;
-  const ry = (rect.h / 2) * cfg.insetRatio;
+  const { mask, source } = buildBoxInteriorMask(box, rect, { W, H, insetRatio: cfg.insetRatio });
+  const mw = rect.w;
+  const mh = rect.h;
 
-  // 背景色：椭圆内近白像素的 RGB 中位（模拟纸白，而非硬编码 255）
+  // 背景色：可填充区域内近白像素的 RGB 中位（模拟纸白，而非硬编码 255）
   const rs = [], gs = [], bs = [];
   const step = Math.max(1, cfg.sampleStep);
-  for (let y = Math.max(0, Math.floor(cy - ry)); y < Math.min(H, Math.ceil(cy + ry)); y += step) {
-    const dy = (y + 0.5 - cy) / ry;
-    for (let x = Math.max(0, Math.floor(cx - rx)); x < Math.min(W, Math.ceil(cx + rx)); x += step) {
-      const dx = (x + 0.5 - cx) / rx;
-      if (dx * dx + dy * dy > 1) continue;
-      const i = (y * W + x) * 4;
+  for (let y = 0; y < mh; y += step) {
+    for (let x = 0; x < mw; x += step) {
+      if (!mask[y * mw + x]) continue;
+      const i = ((rect.y + y) * W + (rect.x + x)) * 4;
       if (lumaAt(data, i) >= cfg.whiteLuma) {
         rs.push(data[i]); gs.push(data[i + 1]); bs.push(data[i + 2]);
       }
@@ -127,12 +213,10 @@ export function directFillFlatBox(imageData, W, H, box, opts = {}) {
   const cut = bgLuma - cfg.inkDelta;
   let changed = 0;
 
-  for (let y = Math.max(0, Math.floor(cy - ry)); y < Math.min(H, Math.ceil(cy + ry)); y++) {
-    const dy = (y + 0.5 - cy) / ry;
-    for (let x = Math.max(0, Math.floor(cx - rx)); x < Math.min(W, Math.ceil(cx + rx)); x++) {
-      const dx = (x + 0.5 - cx) / rx;
-      if (dx * dx + dy * dy > 1) continue;
-      const i = (y * W + x) * 4;
+  for (let y = 0; y < mh; y++) {
+    for (let x = 0; x < mw; x++) {
+      if (!mask[y * mw + x]) continue;
+      const i = ((rect.y + y) * W + (rect.x + x)) * 4;
       if (lumaAt(data, i) < cut) {
         data[i] = bgR;
         data[i + 1] = bgG;
@@ -142,7 +226,7 @@ export function directFillFlatBox(imageData, W, H, box, opts = {}) {
       }
     }
   }
-  return { changed, bg: [bgR, bgG, bgB], bgLuma: Math.round(bgLuma), type: 'flat' };
+  return { changed, bg: [bgR, bgG, bgB], bgLuma: Math.round(bgLuma), type: 'flat', source };
 }
 
 /**

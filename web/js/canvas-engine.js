@@ -2,6 +2,8 @@ import { state, currentPage, currentBox, isSfxKept, STATUS_COLOR, history, clone
 import { drawTypesetText } from './typeset.js';
 import { loadImage } from './api.js';
 import { normalizeRegion } from './region-undo.js';
+import { computePreviewStageMetrics } from './preview-mode.js';
+import { buildBoxInteriorMask } from './white-bubble.js';
 
 export const autoCtx = state.autoCanvas.getContext('2d', { willReadFrequently: true });
 export const paintCtx = state.paintCanvas.getContext('2d', { willReadFrequently: true });
@@ -68,6 +70,44 @@ export function initCanvasEngine(dom, callbacks) {
     state.zoom = Math.max(0.15, Math.min(4, Number(ratio.toFixed(3))));
     state.panX = Math.round((vw - W * state.zoom) / 2);
     state.panY = Math.round((vh - H * state.zoom) / 2);
+    applyTransform();
+  }
+
+  /** 切换至成品预览「漫画网页阅读」模式的显示比例，便于按网页阅读尺寸校对字号。 */
+  function webReadingZoom() {
+    if (!state.rawImg) return;
+    const W = state.rawImg.naturalWidth;
+    const H = state.rawImg.naturalHeight;
+    const vw = Math.max(240, viewport.clientWidth);
+    const vh = Math.max(240, viewport.clientHeight);
+    const metrics = computePreviewStageMetrics({
+      viewportWidth: vw,
+      viewportHeight: vh,
+      imageWidth: W,
+      imageHeight: H,
+      mode: 'web',
+      fit: 'auto',
+    });
+    const ratio = Math.max(0.15, Math.min(5, Number(metrics.scale.toFixed(3))));
+    state.zoom = ratio;
+    state.panX = Math.round((vw - W * ratio) / 2);
+    state.panY = H * ratio > vh ? 24 : Math.round((vh - H * ratio) / 2);
+    applyTransform();
+  }
+
+  /** 翻页时继承上一页的放大倍率，并按页面相对中心恢复视口位置，避免校对位置被重置。 */
+  function inheritView(prev) {
+    if (!state.rawImg || !prev) return fitZoom();
+    const W = state.rawImg.naturalWidth;
+    const H = state.rawImg.naturalHeight;
+    const vw = Math.max(240, viewport.clientWidth);
+    const vh = Math.max(240, viewport.clientHeight);
+    const z = Math.max(0.15, Math.min(5, prev.zoom));
+    const cx = prev.width > 0 ? Math.max(0, Math.min(1, ((vw / 2 - prev.panX) / z) / prev.width)) : 0.5;
+    const cy = prev.height > 0 ? Math.max(0, Math.min(1, ((vh / 2 - prev.panY) / z) / prev.height)) : 0.5;
+    state.zoom = z;
+    state.panX = Math.round(vw / 2 - cx * W * z);
+    state.panY = Math.round(vh / 2 - cy * H * z);
     applyTransform();
   }
 
@@ -451,7 +491,8 @@ export function initCanvasEngine(dom, callbacks) {
   /**
    * 轮廓/掩码感知的安全填白：
    * - 若已有文字像素掩码，只填充框内掩码文字区域，绝不破坏黑色圆角气泡框线
-   * - 若无掩码，在框内缩进椭圆区域中仅对深色文字墨迹填充背景色
+   * - 若无掩码，按气泡真实形状（shape.polygon → shape.profile，最后才回退 88% 椭圆）
+   *   在内部仅对深色文字墨迹填充背景色，角部文字也能填满
    */
   function smartCleanBoxes(targetBoxes) {
     const page = currentPage();
@@ -507,8 +548,7 @@ export function initCanvasEngine(dom, callbacks) {
 
       const paintPatch = paintCtx.getImageData(bx, by, bw, bh);
       const pd = paintPatch.data;
-      const cx = bw / 2, cy = bh / 2;
-      const rx = Math.max(1, bw * 0.44), ry = Math.max(1, bh * 0.44);
+      const interior = hasMask ? null : buildBoxInteriorMask(box, { x: bx, y: by, w: bw, h: bh }, { W, H }).mask;
 
       for (let y = 0; y < bh; y++) {
         for (let x = 0; x < bw; x++) {
@@ -516,12 +556,9 @@ export function initCanvasEngine(dom, callbacks) {
           let hit = false;
           if (hasMask) {
             if (maskData[idx + 3] > 30) hit = true;
-          } else {
-            const normDist = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
-            if (normDist <= 1.0) {
-              const luma = rawData[idx] * 0.299 + rawData[idx + 1] * 0.587 + rawData[idx + 2] * 0.114;
-              if (luma < 175) hit = true;
-            }
+          } else if (interior[y * bw + x]) {
+            const luma = rawData[idx] * 0.299 + rawData[idx + 1] * 0.587 + rawData[idx + 2] * 0.114;
+            if (luma < 175) hit = true;
           }
           if (hit) {
             pd[idx] = fr;
@@ -584,7 +621,7 @@ export function initCanvasEngine(dom, callbacks) {
         state.hoverBoxId = hover;
         requestOverlay();
       }
-      overlayCanvas.style.cursor = hover ? 'move' : 'default';
+      overlayCanvas.style.cursor = hover ? 'move' : 'grab';
       return;
     }
     if (['brush', 'clone', 'eraser'].includes(state.tool)) {
@@ -613,7 +650,10 @@ export function initCanvasEngine(dom, callbacks) {
 
   viewport.addEventListener('pointerdown', (e) => {
     if (!state.rawImg) return;
-    if (e.button === 1 || (e.button === 0 && (spaceDown || state.tool === 'hand'))) {
+    const handDrag = e.button === 1 || (e.button === 0 && (spaceDown || state.tool === 'hand'));
+    // 选择工具：从画布外的空白区按下同样可以直接抓取平移
+    const selectBgDrag = e.button === 0 && !spaceDown && state.tool === 'select' && e.target === viewport;
+    if (handDrag || selectBgDrag) {
       e.preventDefault();
       panState = { x: e.clientX, y: e.clientY, panX: state.panX, panY: state.panY };
       viewport.classList.add('panning');
@@ -623,15 +663,29 @@ export function initCanvasEngine(dom, callbacks) {
 
   window.addEventListener('pointermove', (e) => {
     if (!panState) return;
-    state.panX = panState.panX + (e.clientX - panState.x);
-    state.panY = panState.panY + (e.clientY - panState.y);
+    const dx = e.clientX - panState.x;
+    const dy = e.clientY - panState.y;
+    // 选择工具空白处按下：移动超过阈值才算拖动平移，否则松手按“空白单击取消选中”处理
+    if (panState.selectDrag && !panState.moved) {
+      if (Math.hypot(dx, dy) < 3) return;
+      panState.moved = true;
+      viewport.classList.add('panning');
+    }
+    state.panX = panState.panX + dx;
+    state.panY = panState.panY + dy;
     applyTransform();
   });
 
   window.addEventListener('pointerup', () => {
     if (!panState) return;
+    const wasClick = panState.selectDrag && !panState.moved;
     panState = null;
     viewport.classList.remove('panning');
+    if (wasClick) {
+      state.selectedBoxId = null;
+      requestOverlay();
+      callbacks.onBoxSelected?.(null);
+    }
     if (pointerImgPt) updateCursor(pointerImgPt);
   });
 
@@ -756,9 +810,15 @@ export function initCanvasEngine(dom, callbacks) {
       }
     }
 
-    state.selectedBoxId = null;
-    requestOverlay();
-    callbacks.onBoxSelected?.(null);
+    // 选择工具点在空白处：先进入待平移状态；松手时若没有拖动则按单击空白取消选中
+    panState = {
+      x: e.clientX,
+      y: e.clientY,
+      panX: state.panX,
+      panY: state.panY,
+      selectDrag: true,
+      moved: false,
+    };
   });
 
   overlayCanvas.addEventListener('pointermove', (e) => {
@@ -908,7 +968,16 @@ export function initCanvasEngine(dom, callbacks) {
     requestComposite();
   }
 
-  async function loadPageImages(page) {
+  async function loadPageImages(page, opts = {}) {
+    const prevView = state.rawImg
+      ? {
+          zoom: state.zoom,
+          panX: state.panX,
+          panY: state.panY,
+          width: state.rawImg.naturalWidth,
+          height: state.rawImg.naturalHeight,
+        }
+      : null;
     const rawUrl = `/api/projects/${state.project.id}/files/raw/${encodeURIComponent(page.rawFile)}?t=${Date.now()}`;
     const img = await loadImage(rawUrl);
     state.rawImg = img;
@@ -933,7 +1002,8 @@ export function initCanvasEngine(dom, callbacks) {
       loadLayerIfExists(page.maskFile, 'mask', maskCtx),
     ]);
     syncViewportSize();
-    fitZoom();
+    if (!opts.resetZoom && prevView) inheritView(prevView);
+    else fitZoom();
     renderCompositeNow();
     renderOverlayNow();
   }
@@ -1015,6 +1085,7 @@ export function initCanvasEngine(dom, callbacks) {
 
   return {
     fitZoom,
+    webReadingZoom,
     setZoomAtCenter,
     centerOnBox,
     requestComposite,

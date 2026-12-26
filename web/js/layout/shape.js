@@ -70,7 +70,8 @@ export function spanAt(profile, vertical, lo, hi) {
  * @param {number} o.fontSize
  * @param {number} o.lineHeight
  * @param {object} o.profile    列/行剖面
- * @param {function} o.dpLayout (tokens, limitPx, maxLines) => { lines }  上层注入的 DP 断列
+ * @param {function} o.dpLayout (tokens, limitPx, maxLines) => { lines }  上层注入的 DP 断列（统一容量）
+ * @param {function} [o.dpLayoutVar] (tokens, limitsPx[], maxLines) => { lines, valid }  变容量 DP（每列独立容量）
  * @param {number} [o.maxCols]
  * @param {number} [o.pad]      安全区额外内缩
  * @returns {{cols: Array<{x:number,top:number,bot:number,tokens:Array,height:number,cap:number}>, n:number, valid:boolean, fill:number, charStep:number, lineStep:number}}
@@ -82,6 +83,7 @@ export function layoutInShape({
   lineHeight = 1.2,
   profile,
   dpLayout,
+  dpLayoutVar = null,
   maxCols = 16,
   pad = 2,
 }) {
@@ -99,7 +101,6 @@ export function layoutInShape({
   for (let n = 1; n <= maxN; n++) {
     const spans = [];
     let ok = true;
-    let H = Infinity;
     for (let j = 0; j < n; j++) {
       const c = vertical
         ? cx0 + ((n - 1) / 2) * lineStep - j * lineStep
@@ -109,19 +110,29 @@ export function layoutInShape({
       const len = sp.len - pad * 2;
       if (len < charStep * 0.9) { ok = false; break; }
       spans.push({ center: c, top: sp.top, bot: sp.bot, len });
-      H = Math.min(H, len);
     }
     if (!ok) continue;
 
-    const res = dpLayout(tokens, H, n);
-    if (!res || !res.lines || !res.lines.length) continue;
-    if (res.lines.length > n) continue; // DP 兜底贪心给出了超过 n 列 → 视为装不下
+    // 生产路径走变容量 DP：每列用自己的剖面长度；未注入时保持旧的统一容量路径（单测/外部调用兼容）
+    const varying = typeof dpLayoutVar === 'function';
+    const H = varying ? 0 : Math.min(...spans.map((s) => s.len));
+    let res;
+    if (varying) {
+      res = dpLayoutVar(tokens, spans.map((s) => s.len), n);
+      // 必须正好用满 n 列：少用列的情况会由外层以更少列数重新居中求解
+      if (!res || !res.lines || res.lines.length !== n) continue;
+    } else {
+      res = dpLayout(tokens, H, n);
+      if (!res || !res.lines || !res.lines.length) continue;
+      if (res.lines.length > n) continue; // DP 兜底贪心给出了超过 n 列 → 视为装不下
+    }
     const used = res.lines.reduce((s, l) => s + l.length, 0);
     if (used < T) continue; // 这个列数装不下
 
     const heights = res.lines.map((l) => l.reduce((s, t) => s + (t.advance || 0), 0));
+    const caps = res.lines.map((_, j) => (varying ? spans[j].len : H));
     let fill = 0;
-    for (let j = 0; j < res.lines.length; j++) fill += Math.max(0, H - heights[j]) / H;
+    for (let j = 0; j < res.lines.length; j++) fill += caps[j] > 0 ? Math.max(0, caps[j] - heights[j]) / caps[j] : 0;
     fill /= Math.max(1, res.lines.length);
 
     const cols = res.lines.map((line, j) => ({
@@ -130,14 +141,15 @@ export function layoutInShape({
       top: spans[j].top,
       bot: spans[j].bot,
       height: heights[j],
-      cap: H,
+      cap: caps[j],
     }));
     // 列数固定代价 + 块内空置率（越贴合越好）+ 断行代价
     // + 文字块胖瘦比与气泡可用区胖瘦比的一致性（避免胖气泡里的文本被压成瘦长单列）
     // + 孤字列惩罚（最后一列只剩一个字时不好看）
     const usedCols = res.lines.length;
     const availMain = vertical ? (profile.h || 0) : (profile.w || 0);
-    const blockRatio = (usedCols * lineStep) / Math.max(1, H);
+    const blockH = varying ? Math.max(1, ...heights) : H;
+    const blockRatio = (usedCols * lineStep) / blockH;
     const availRatio = perpW / Math.max(1, availMain);
     const ratioPenalty = availRatio > 0 && blockRatio > 0
       ? Math.abs(Math.log(blockRatio / availRatio)) * 0.8

@@ -193,6 +193,41 @@ test('autoFitBoxFont：新断行引擎下字号不溢出气泡可用区域', () 
   assert.ok(layout.lines.length * box.fontSize * st.lineHeight <= Math.max(box.fontSize, safe.usableW) + 1e-6);
 });
 
+/** 椭圆气泡剖面（与 segment.py 输出同构的采样数组），用于验证变容量列排版 */
+function ovalProfile(w, h, step = 2) {
+  const cx = w / 2, cy = h / 2, rx = w / 2, ry = h / 2;
+  const yTop = [], yBot = [], xLeft = [], xRight = [];
+  for (let i = 0; i < Math.floor(w / step); i++) {
+    const x = i * step + step / 2;
+    const dx = Math.abs((x - cx) / rx);
+    if (dx >= 0.985) { yTop.push(-1); yBot.push(-1); continue; }
+    const half = ry * Math.sqrt(1 - dx * dx);
+    yTop.push(cy - half); yBot.push(cy + half);
+  }
+  for (let i = 0; i < Math.floor(h / step); i++) {
+    const y = i * step + step / 2;
+    const dy = Math.abs((y - cy) / ry);
+    if (dy >= 0.985) { xLeft.push(-1); xRight.push(-1); continue; }
+    const half = rx * Math.sqrt(1 - dy * dy);
+    xLeft.push(cx - half); xRight.push(cx + half);
+  }
+  return { step, w, h, yTop, yBot, xLeft, xRight };
+}
+
+test('autoFitBoxFont：椭圆气泡按变容量剖面取字号，少压 2px 以上且不溢出', () => {
+  const box = {
+    x: 0.1, y: 0.1, w: 0.12, h: 0.173, writingMode: 'vertical', preset: 'dialogue',
+    lineHeight: 1.2, fontSize: 22,
+    translatedText: '字'.repeat(34),
+    src: { glyphH: 26 * 0.88, dir: 'vertical' },
+    shape: { kind: 'bubble', profile: ovalProfile(120, 260) },
+  };
+  autoFitBoxFont(box, 1000, 1500);
+  assert.equal(box.layoutOverflow, false);
+  assert.ok(box.fontSize >= 20, `应变容量排版挽回字号，实际 ${box.fontSize}px`);
+  assert.ok(box.layout && box.layout.overflow === false);
+});
+
 test('竖排落位计划：无画布环境时回退到旋转（不丢字）', async () => {
   const { planVerticalGlyph } = await import('../web/js/typeset.js');
   const plan = planVerticalGlyph({ text: '「', kind: 'char' }, { fontSize: 22 });

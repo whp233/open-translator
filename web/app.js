@@ -98,6 +98,7 @@ const els = {
   zoomLabel: document.getElementById('zoomLabel'),
   zoomInBtn: document.getElementById('zoomInBtn'),
   zoomFitBtn: document.getElementById('zoomFitBtn'),
+  zoomWebBtn: document.getElementById('zoomWebBtn'),
 
   toggleAuto: document.getElementById('toggleAuto'),
   togglePaint: document.getElementById('togglePaint'),
@@ -597,7 +598,7 @@ async function loadProject(projectId) {
 
   if (project.pages.length > 0) {
     const keepPage = project.pages.find((p) => p.id === state.pageId)?.id || project.pages[0].id;
-    await selectPage(keepPage, { skipFlush: true });
+    await selectPage(keepPage, { skipFlush: true, resetZoom: true });
   } else {
     state.pageId = null;
     state.rawImg = null;
@@ -618,7 +619,7 @@ async function loadProject(projectId) {
   }
 }
 
-async function selectPage(pageId, { skipFlush = false } = {}) {
+async function selectPage(pageId, { skipFlush = false, resetZoom = false } = {}) {
   if (!skipFlush && (state.dirtyProject || state.dirtyPaint || state.dirtyAuto)) {
     await saveProjectNow({ silent: true }).catch(() => {});
   }
@@ -636,7 +637,7 @@ async function selectPage(pageId, { skipFlush = false } = {}) {
   if (!page) return;
 
   setStatus(`加载页面: ${page.originalFilename}...`);
-  await canvas.loadPageImages(page);
+  await canvas.loadPageImages(page, { resetZoom });
   els.emptyHint.classList.add('hidden');
   els.canvasTransform.classList.remove('hidden');
   els.canvasHud.classList.remove('hidden');
@@ -2031,6 +2032,7 @@ function bindEvents() {
   els.zoomOutBtn.addEventListener('click', () => canvas.setZoomAtCenter(state.zoom / 1.2));
   els.zoomLabel.addEventListener('click', () => canvas.setZoomAtCenter(1));
   els.zoomFitBtn.addEventListener('click', () => canvas.fitZoom());
+  els.zoomWebBtn.addEventListener('click', () => canvas.webReadingZoom());
 
   els.toggleAuto.addEventListener('change', () => { state.layers.auto = els.toggleAuto.checked; canvas.requestComposite(); });
   els.togglePaint.addEventListener('change', () => { state.layers.paint = els.togglePaint.checked; canvas.requestComposite(); });
@@ -2627,6 +2629,18 @@ function bindEvents() {
   // Global Keyboard Shortcuts
   const TOOL_KEYS = { v: 'select', h: 'hand', r: 'draw', b: 'brush', s: 'clone', e: 'eraser', u: 'region-undo' };
   const inInput = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  // 真正会接收字符输入的控件（文本框 / 多行文本 / 可编辑区域）；滑杆、颜色、下拉、按钮等不算
+  const isTextEntry = () => {
+    const el = document.activeElement;
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (el.tagName === 'INPUT') {
+      const t = (el.getAttribute('type') || 'text').toLowerCase();
+      return ['text', 'search', 'email', 'url', 'password', 'tel'].includes(t);
+    }
+    return false;
+  };
   const anyDialogOpen = () => els.settingsDialog.open || els.detectParamsDialog.open || els.helpDialog.open || els.batchDialog?.open || document.getElementById('modalDialog').open;
 
   window.addEventListener('keydown', (e) => {
@@ -2642,6 +2656,13 @@ function bindEvents() {
       return;
     }
     if (anyDialogOpen()) return;
+
+    // Shift+A（接受本页）跨「翻校 / 排版」两个页签生效：焦点停在排版面板的滑杆 / 下拉 / 颜色等非文本控件上时也能触发；文本输入框内仍正常输入大写 A
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'a' && !isTextEntry()) {
+      e.preventDefault();
+      acceptPageTranslations();
+      return;
+    }
 
     if (!inInput()) {
       if (e.code === 'Space') {
@@ -2710,8 +2731,7 @@ function bindEvents() {
         if (k === 'q') { e.preventDefault(); reviewMarkCurrent('question'); return; }
         if (k === 'a') {
           e.preventDefault();
-          if (e.shiftKey) acceptPageTranslations();
-          else reviewMarkCurrent('proofread');
+          reviewMarkCurrent('proofread');
           return;
         }
         if (k === '0') { canvas.fitZoom(); return; }

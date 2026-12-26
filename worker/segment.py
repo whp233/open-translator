@@ -308,6 +308,68 @@ def _bbox_of(parts: List[Dict[str, Any]], idxs: List[int]) -> Dict[str, int]:
     }
 
 
+def _cluster_ink(labels: np.ndarray, parts: List[Dict[str, Any]], idxs: List[int], ink: np.ndarray) -> np.ndarray:
+    """一个文字簇（阶段 1 邻近聚合）在原始 ink 上的掩码。"""
+    sel = np.zeros(ink.shape, np.uint8)
+    for i in idxs:
+        sel |= (labels == parts[i]["label"]).astype(np.uint8)
+    return ((sel > 0) & (ink > 0)).astype(np.uint8)
+
+
+def _lobe_assignment(own_mask: np.ndarray, cluster_inks: List[np.ndarray]) -> Optional[List[int]]:
+    """判断一个连通气泡轮廓（owner）是否其实是多个粘连气泡，并返回每个文字簇所属的「气泡瓣」。
+
+    对 owner 掩码做距离变换，逐步提高阈值（等价于从边界向内腐蚀）：
+      - 单个椭圆 / 圆角 / 爆炸气泡：距离核心始终是一个连通块，不会拆；
+      - 两个气泡粘在一起共享轮廓颈部：阈值越过颈部半径后，核心分裂成 ≥2 瓣。
+    只有「≥2 个显著核」且「每个被文字压到的核都确实分到文字簇」时才返回分配，
+    否则返回 None（保守不拆，仍按原逻辑合并为一块）。
+    """
+    own = (own_mask > 0).astype(np.uint8)
+    area = int(own.sum())
+    if area < 400 or len(cluster_inks) < 2:
+        return None
+    # 外圈补一圈 0 再算距离：避免轮廓贴到 ROI 边界时距离被抬高
+    padded = cv2.copyMakeBorder(own, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    dt = cv2.distanceTransform(padded, cv2.DIST_L2, 5)[1:-1, 1:-1]
+    max_dt = float(dt.max())
+    if max_dt < 3.0:
+        return None
+    min_core = max(16, int(round(area * 0.010)))
+    # 阈值从高到低扫：颈部较粗的粘连要较高阈值才分开，小瓣则可能在过高阈值下消失
+    fracs = (0.88, 0.84, 0.80, 0.76, 0.72, 0.68, 0.64, 0.60, 0.56, 0.52,
+             0.48, 0.44, 0.40, 0.36, 0.32, 0.28, 0.24, 0.20, 0.16)
+    centroids: List[Tuple[float, float]] = []
+    for ink_sel in cluster_inks:
+        ys, xs = np.where(ink_sel > 0)
+        centroids.append((float(xs.mean()), float(ys.mean())) if xs.size else (0.0, 0.0))
+    for frac in fracs:
+        core = (dt >= max_dt * frac).astype(np.uint8)
+        ncore, lab, stats_c, cent = cv2.connectedComponentsWithStats(core, connectivity=8)
+        sig = [i for i in range(1, ncore) if int(stats_c[i][cv2.CC_STAT_AREA]) >= min_core]
+        if len(sig) < 2:
+            continue
+        core_cent = [(float(cent[i][0]), float(cent[i][1])) for i in sig]
+        dil_r = max(2, min(48, int(round(max_dt * 0.5))))
+        kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dil_r + 1, 2 * dil_r + 1))
+        core_dil = [cv2.dilate((lab == i).astype(np.uint8), kern, iterations=1) > 0 for i in sig]
+        assign: List[int] = []
+        for ci, ink_sel in enumerate(cluster_inks):
+            hits = [int(np.logical_and(ink_sel > 0, cd).sum()) for cd in core_dil]
+            best = int(np.argmax(hits))
+            if hits[best] <= 0:
+                # 文字簇没压到任何核（核被腐蚀得很小）：退化为最近核质心
+                cx, cy = centroids[ci]
+                best = min(
+                    range(len(sig)),
+                    key=lambda k: (core_cent[k][0] - cx) ** 2 + (core_cent[k][1] - cy) ** 2,
+                )
+            assign.append(best)
+        if len(set(assign)) >= 2:
+            return assign
+    return None
+
+
 def _ink_blocks(
     ink: np.ndarray,
     glyph_h: float,
@@ -318,9 +380,10 @@ def _ink_blocks(
 
     两阶段：
       1) 2D 邻近聚合（列间距小、纵向不分离）→ 先把可能同属一气泡的列收在一起；
-      2) 按「每个连通域归属哪个气泡轮廓（owner map）」分组：同 owner 视为同一气泡的文字块，
-         不同 owner 才拆开；无 owner（压在画面上/无气泡）的连通域不再用启发式投票切分，
-         避免把单气泡内的多列误拆成多个 region、写脏 textOrder 与译文切分。
+      2) 按「每个连通域归属哪个气泡轮廓（owner map）」分组：同 owner 默认视为同一气泡的文字块，
+         不同 owner 拆开；无 owner（压在画面上/无气泡）的连通域按阶段 1 的邻近簇各自成块。
+         例外：同一 owner 含多个分离文字簇且轮廓有明确颈部（距离核心分瓣）时，按瓣拆块
+         （处理两个气泡轮廓粘连成一个连通域的情况）。
     """
     k = max(2, int(round(glyph_h * 0.22)))
     kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
@@ -382,18 +445,39 @@ def _ink_blocks(
         u, c = np.unique(vals, return_counts=True)
         return int(u[int(np.argmax(c))])
 
-    # 阶段 2：按气泡 owner 分组；同 owner 的连通域全局合并为一块（一个气泡 = 一个 region），
-    # owner=0 的连通域按阶段 1 的邻近簇各自成块。
+    # 阶段 2：按气泡 owner 分组；owner=0 的连通域按阶段 1 的邻近簇各自成块。
+    # 同 owner 的簇默认合并为一块（一个气泡 = 一个 region）；
+    # 但一个连通 owner 里若存在多个空间分离的文字簇、且轮廓距离核心分成多瓣
+    # （两个气泡粘在一起/共享轮廓颈部），则按瓣拆成多块，交给 build_regions 的
+    # split_region_masks 按文字标记把轮廓切开。
+    owner_buckets: Dict[int, List[Tuple[int, List[int]]]] = {}
     groups: Dict[Any, List[int]] = {}
     for root, idxs in clusters.items():
+        by_owner: Dict[int, List[int]] = {}
         for i in idxs:
-            oid = part_owner(i)
-            key = ("owner", oid) if oid > 0 else ("cluster", root)
-            groups.setdefault(key, []).append(i)
+            by_owner.setdefault(part_owner(i), []).append(i)
+        for oid, sub in by_owner.items():
+            if oid > 0:
+                owner_buckets.setdefault(oid, []).append((root, sub))
+            else:
+                groups.setdefault(("cluster", root), []).extend(sub)
+
+    for oid, entries in owner_buckets.items():
+        lobe_assign = None
+        if len(entries) >= 2 and owner_roi is not None:
+            own_mask = (owner_roi == oid)
+            cluster_inks = [_cluster_ink(labels, parts, sub, ink) for _, sub in entries]
+            lobe_assign = _lobe_assignment(own_mask, cluster_inks)
+        if lobe_assign is not None:
+            for (root, sub), lobe in zip(entries, lobe_assign):
+                groups.setdefault(("owner_lobe", oid, int(lobe)), []).extend(sub)
+        else:
+            for root, sub in entries:
+                groups.setdefault(("owner", oid), []).extend(sub)
 
     blocks: List[Dict[str, Any]] = []
     for key, sub in groups.items():
-        oid = key[1] if key[0] == "owner" else 0
+        oid = key[1] if key[0] in ("owner", "owner_lobe") else 0
         if vertical:
             sub.sort(key=lambda i: (-(parts[i]["x1"] + parts[i]["x2"]) / 2.0, (parts[i]["y1"] + parts[i]["y2"]) / 2.0))
         else:

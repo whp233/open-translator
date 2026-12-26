@@ -136,7 +136,7 @@
       <div class="stage-chrome">
         <div class="chrome-top">
           <nav class="tool-dock" id="toolGrid" aria-label="画布工具">
-            <button class="tool-btn active" data-tool="select" title="选择 / 移动 / 缩放气泡 (V)">
+            <button class="tool-btn active" data-tool="select" title="选择 / 移动 / 缩放气泡 (V) — 拖动空白处可平移画布">
               <span class="t-ico" data-icon="select"></span><span class="t-label">选择</span><kbd>V</kbd>
             </button>
             <button class="tool-btn" data-tool="hand" title="抓手平移画布 (H) — 任何工具下按住空格也可拖动">
@@ -188,7 +188,7 @@
 
         <div class="optbar">
           <div class="opts">
-            <span class="opt" id="selectHintText" data-for="select">拖动气泡框或 8 个控制点；双击气泡聚焦译文；空格 + 拖动平移</span>
+            <span class="opt" id="selectHintText" data-for="select">拖动气泡框或 8 个控制点；双击气泡聚焦译文；拖动空白处或空格 + 拖动平移</span>
             <span class="opt" data-for="hand" hidden>拖动画布平移；Ctrl + 滚轮以光标为中心缩放</span>
             <span class="opt" data-for="draw" hidden>在画布上拖出气泡框，自动按宽高比设竖 / 横排</span>
             <span class="opt" data-for="region-undo" hidden>智能框选撤回：拖框选中区域，只还原区域内气泡对象的翻译 / 修图 / 排版，区域外成果保持不变</span>
@@ -260,6 +260,7 @@
           <button id="zoomInBtn" class="icon-btn" title="放大 (+)" aria-label="放大">＋</button>
           <span class="dock-sep" aria-hidden="true"></span>
           <button id="zoomFitBtn" class="zoom-fit" title="适应窗口 (0)">适应</button>
+          <button id="zoomWebBtn" class="zoom-fit zoom-web" title="切换至漫画网页阅读比例（模拟漫画网站阅读宽度，便于校对字号）">网页比例</button>
         </div>
       </div>
     </section>
@@ -617,7 +618,7 @@
         <button id="closeHelpBtn" class="icon-btn ghost" data-icon="close" aria-label="关闭"></button>
       </div>
       <div class="shortcut-grid">
-        <kbd>V / H / R</kbd><span>选择框 / 抓手平移 / 手动画框</span>
+        <kbd>V / H / R</kbd><span>选择框（拖空白处平移） / 抓手平移 / 手动画框</span>
         <kbd>B / S / E</kbd><span>笔刷 / 仿制图章 / 橡皮擦</span>
         <kbd>U</kbd><span>智能框选撤回：框选区域只撤回区域内气泡对象的汉化成果</span>
         <kbd>Alt + 点击</kbd><span>图章设取样点 · 笔刷吸取画布颜色</span>

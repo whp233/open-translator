@@ -456,6 +456,89 @@ export function layoutParagraphTokens(tokens, limit, maxLines) {
   return { lines };
 }
 
+/**
+ * 变容量版断列 DP：limits[k] 是第 k 列（按阅读顺序）各自的可用长度。
+ * 与 layoutParagraphTokens 的区别：椭圆/圆角气泡两侧列短、中间列长，
+ * 不再把所有列压到最短列的统一容量，而是让每列吃满自己的剖面长度。
+ * 要求恰好用满 limits.length 列（少列由外层按更少列数重试），放不下返回 { lines: [], valid: false }。
+ */
+export function layoutParagraphTokensVariable(tokens, limits, maxLines = Infinity) {
+  const capList = (Array.isArray(limits) ? limits : [limits]).map((v) => Math.max(1, Number(v) || 1));
+  const n = Math.min(capList.length, Number.isFinite(maxLines) ? Math.max(0, Math.floor(maxLines)) : capList.length);
+  if (!n) return { lines: [], valid: false };
+  const maxCap = Math.max(...capList.slice(0, n));
+  // 超过任意一列容量的不可拆 token 退化为逐字符（与统一容量版一致）
+  const toks = [];
+  for (const tok of tokens) {
+    const chars = Array.from(tok.text || '');
+    if (tok.advance > maxCap + 1e-6 && chars.length > 1) {
+      for (const ch of chars) toks.push({ ...tok, text: ch, kind: 'char', advance: tok.advance / chars.length });
+    } else {
+      toks.push(tok);
+    }
+  }
+  const m = toks.length;
+  if (m < n) return { lines: [], valid: false };
+  const prefix = [0];
+  for (let i = 0; i < m; i++) prefix.push(prefix[i] + toks[i].advance);
+
+  const INF = Infinity;
+  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(INF));
+  const back = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(-1));
+  dp[0][0] = 0;
+  for (let k = 1; k <= n; k++) {
+    const cap = capList[k - 1];
+    for (let i = 1; i <= m; i++) {
+      for (let s = i - 1; s >= 0; s--) {
+        const lineAdv = prefix[i] - prefix[s];
+        if (lineAdv > cap + 1e-6) {
+          const allow = squeezeAllowance(toks[i - 1], lineAdv, cap);
+          if (allow <= 0) break;
+        }
+        if (dp[k - 1][s] === INF) continue;
+        if (s > 0 && !canBreakBetween(toks[s - 1], toks[s])) continue;
+        if (i < m && !canBreakBetween(toks[i - 1], toks[i])) continue;
+        const squeezed = lineAdv > cap + 1e-6;
+        const effAdv = squeezed ? cap : lineAdv;
+        const slackRatio = cap > 0 ? (cap - effAdv) / cap : 0;
+        let cost = dp[k - 1][s] + slackRatio * slackRatio * BALANCE_WEIGHT + LINE_FIXED_COST;
+        if (squeezed) cost += SQUEEZE_PENALTY;
+        if (i < m) cost += breakPenalty(toks[i - 1], toks[i]);
+        if (k === n && i === m && n > 1) {
+          const count = i - s;
+          if (count <= 1) cost += ORPHAN_LAST_LINE_COST;
+          else if (count === 2) cost += WIDOW_LAST_LINE_COST;
+        }
+        if (cost < dp[k][i]) {
+          dp[k][i] = cost;
+          back[k][i] = s;
+        }
+      }
+    }
+  }
+  if (dp[n][m] === INF) return { lines: [], valid: false };
+  const lines = [];
+  let i = m;
+  for (let k = n; k >= 1; k--) {
+    const s = back[k][i];
+    if (s < 0) return { lines: [], valid: false };
+    const cap = capList[k - 1];
+    const line = toks.slice(s, i).map((t) => ({ ...t }));
+    const lineSum = line.reduce((sum, t) => sum + t.advance, 0);
+    if (lineSum > cap + 1e-6 && line.length) {
+      const last = line[line.length - 1];
+      const allow = squeezeAllowance(last, lineSum, cap);
+      if (allow > 0) {
+        last.squeezed = true;
+        last.advance = Math.max(last.advance * 0.5, last.advance - allow);
+      }
+    }
+    lines.unshift(line);
+    i = s;
+  }
+  return { lines, cost: dp[n][m], valid: true };
+}
+
 function tokenAdvanceFactory(writingMode, fontSize, measure) {
   const charStep = fontSize * 1.05;
   if (writingMode === 'vertical') {
@@ -1050,6 +1133,7 @@ export function layoutShapeText({ text, vertical, fontSize, lineHeight = 1.2, pr
       lineHeight,
       profile: prof,
       dpLayout: layoutParagraphTokens,
+      dpLayoutVar: layoutParagraphTokensVariable,
       maxCols,
     });
     if (!res.valid || !res.cols.length) { valid = false; break; }

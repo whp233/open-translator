@@ -12,6 +12,7 @@ import {
   chooseBalancedColumnCount,
 } from '../web/js/typeset-rules.js';
 import { layoutInShape } from '../web/js/layout/shape.js';
+import { layoutParagraphTokens, layoutParagraphTokensVariable } from '../web/js/typeset.js';
 
 test('July 全角符号解码：命中即替换，普通文本不受影响', () => {
   const r = normalizeJulyPunct('４咒言boys５Ｅ');
@@ -109,4 +110,61 @@ test('形状排版：窄高气泡单列能装下时仍走单列（不为了摊�
   });
   assert.ok(res.valid);
   assert.equal(res.n, 1);
+});
+
+/** 造一个椭圆气泡剖面：width/height 为外接矩形像素尺寸 */
+function ovalProfile(w, h, step = 2) {
+  const cx = w / 2, cy = h / 2, rx = w / 2, ry = h / 2;
+  const yTop = [], yBot = [], xLeft = [], xRight = [];
+  for (let i = 0; i < Math.floor(w / step); i++) {
+    const x = i * step + step / 2;
+    const dx = Math.abs((x - cx) / rx);
+    if (dx >= 0.985) { yTop.push(-1); yBot.push(-1); continue; }
+    const half = ry * Math.sqrt(1 - dx * dx);
+    yTop.push(cy - half); yBot.push(cy + half);
+  }
+  for (let i = 0; i < Math.floor(h / step); i++) {
+    const y = i * step + step / 2;
+    const dy = Math.abs((y - cy) / ry);
+    if (dy >= 0.985) { xLeft.push(-1); xRight.push(-1); continue; }
+    const half = rx * Math.sqrt(1 - dy * dy);
+    xLeft.push(cx - half); xRight.push(cx + half);
+  }
+  return { step, w, h, yTop, yBot, xLeft, xRight };
+}
+
+test('变容量列排版：椭圆气泡侧列短、中间列长，各列吃满自己的剖面容量', () => {
+  const fs = 20;
+  const adv = fs * 1.05;
+  const tokens = '字'.repeat(34).split('').map((ch) => ({ text: ch, kind: 'char', advance: adv }));
+  const profile = ovalProfile(120, 260);
+  // 旧的统一容量版本按最短侧列计算，20px 下装不下 34 字
+  const legacy = layoutInShape({
+    tokens, vertical: true, fontSize: fs, lineHeight: 1.2, profile, dpLayout: layoutParagraphTokens, maxCols: 16,
+  });
+  assert.equal(legacy.valid, false, '旧统一容量路径在椭圆气泡侧列较短时应装不下');
+
+  const res = layoutInShape({
+    tokens, vertical: true, fontSize: fs, lineHeight: 1.2, profile,
+    dpLayout: layoutParagraphTokens, dpLayoutVar: layoutParagraphTokensVariable, maxCols: 16,
+  });
+  assert.ok(res.valid);
+  assert.equal(res.cols.length, 4);
+  assert.equal(res.cols.reduce((s, c) => s + c.tokens.length, 0), 34, '不能丢字');
+  const caps = res.cols.map((c) => c.cap);
+  assert.ok(Math.max(...caps) - Math.min(...caps) > 10, '各列容量应随椭圆剖面变化，而非统一取最短列');
+  for (const c of res.cols) assert.ok(c.height <= c.cap + 1e-6, '每一列不得超出自身剖面容量');
+});
+
+test('变容量列排版：横排椭圆气泡同样按行容量排满且不溢出', () => {
+  const fs = 22;
+  const tokens = '字'.repeat(40).split('').map((ch) => ({ text: ch, kind: 'char', advance: fs }));
+  const profile = ovalProfile(300, 140);
+  const res = layoutInShape({
+    tokens, vertical: false, fontSize: fs, lineHeight: 1.2, profile,
+    dpLayout: layoutParagraphTokens, dpLayoutVar: layoutParagraphTokensVariable, maxCols: 16,
+  });
+  assert.ok(res.valid);
+  assert.equal(res.cols.reduce((s, c) => s + c.tokens.length, 0), 40);
+  for (const c of res.cols) assert.ok(c.height <= c.cap + 1e-6);
 });
