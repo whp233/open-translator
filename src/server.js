@@ -729,9 +729,11 @@ export function createAppServer({
         const requested = (body.boxes || []).filter((b) => !targetIdSet || targetIdSet.has(String(b.id)));
         const cached = [];
         const missing = [];
+        // force：显式重翻时绕过翻译缓存（与 OCR 的 force 语义一致）
+        const forceTranslate = Boolean(body.force);
         for (const b of requested) {
           const hash = hashText(`${b.originalText || ''}\u0001${ctxSig}`);
-          const entry = lookupCache(cache, { boxId: b.id, hash });
+          const entry = forceTranslate ? null : lookupCache(cache, { boxId: b.id, hash });
           if (entry && entry.hash === hash && entry.text) {
             cached.push({ box: b, entry, hash });
           } else {
@@ -742,9 +744,11 @@ export function createAppServer({
         let modelResult = { translations: [], usage: null };
         const punctStats = { checked: 0, mismatched: 0, retried: 0, fixed: 0 };
         if (missing.length) {
+          const allPageBoxes = Array.isArray(body.boxes) ? body.boxes : missing;
+          const isPartial = missing.length < allPageBoxes.length;
           modelResult = await translateMangaBoxes({
-            boxes: missing,
-            targetIds: null,
+            boxes: isPartial ? allPageBoxes : missing,
+            targetIds: isPartial ? missing.map((b) => b.id) : null,
             prevContext: body.prevContext || [],
             glossary: body.glossary || [],
             workContext: body.workContext || '',
