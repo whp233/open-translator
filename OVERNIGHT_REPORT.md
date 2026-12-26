@@ -138,3 +138,30 @@ v5 只重做了主页，扫码仍走 ZXing 官方 `CaptureActivity`；v6 补上�
 密钥扫描唯一一处命中是 R8 混淆类名的**误报**（`&$r8$lambda$…SK-0Fbe5dI…`），非真密钥 ✓。
 
 **仍未验证**：真机上的竖屏取景页观感（相机预览比例、暗幕与光带、闪光灯）。
+
+---
+
+## 8. 补充（2026-12-26 晚）：安卓工程并入 main
+
+**决策**：手机端不再只留在归档分支，`mobile-node/`（21 个文件、192KB）已并入 main。
+
+**取法**（重要）：没有整支 merge `feat/phone-app-v1`——该分支从 `9af4bf9`（2026-12-20 的
+老 main）分出，它那套 web/src/docs 是五天前的旧副本，整支并入会与主干大面积冲突。
+只取它的 `mobile-node/` 子树，内容与分支尖端（`feat/phone-app-v1` @ `91dc593`，含 v5 主页
+`291068c` + v6 竖屏扫码页 `a554169`）逐字节一致。归档分支保留不动。
+
+**三个提交**：
+
+| 提交 | 内容 |
+|---|---|
+| `766a5e5` | feat(phone): 安卓工程并入主线（mobile-node/） |
+| `8058194` | ci(phone): 出包工作流改为直接构建主干源码（去掉 ref/path，push 触发条件加 `mobile-node/**`） |
+| `59b1a15` | docs: 更新「安卓 App 只在归档分支」的旧表述（CLAUDE.md / PHONE_NODE_DESIGN.md） |
+
+**验证**：主干自己就能出包——CI 运行 [51942844530](https://github.com/whp233/open-translator/actions/runs/51942844530)
+（head_sha `59b1a15`，success），产物 `app-debug.apk` 45,665,508 字节，
+SHA256 `7393be7543d32c9763cea198894a9b98db95ceddfde75313eb5ab4d4dd56f109`；
+包内版本 `0.6.0`、端点仍只有 `/health` `/detect` `/inpaint`、`ScanActivity` 在、无 Key。
+`npm test` 146/146。
+
+**仍未验证**：真机上的扫码配对 + 模型同步 + 推理链路。
