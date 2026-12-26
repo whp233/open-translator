@@ -42,13 +42,14 @@
         <details class="pop" id="batchPop">
           <summary title="批量与高级流程" aria-label="批量处理选项">▾</summary>
           <div class="pop-panel">
-            <button id="runBatchAllBtn" class="ghost" data-icon="layers">批量处理全部未完成页</button>
+            <button id="runBatchAllBtn" class="ghost" data-icon="layers">批量处理设置…</button>
             <button id="detectParamsBtn" class="ghost" data-icon="sliders">切框参数设置…</button>
             <button id="fullPageOcrBtn" class="ghost" data-icon="scan">整页云端 OCR（兜底）</button>
           </div>
         </details>
       </div>
-      <details class="pop" id="exportPop">
+      <button id="openPreviewBtn" class="btn" data-icon="compare" title="成品阅读预览 (P)">预览</button>
+            <details class="pop" id="exportPop">
         <summary class="btn" data-icon="download" title="导出成品">导出</summary>
         <div class="pop-panel">
           <button id="exportPngBtn" class="ghost" data-icon="image">导出当前页 PNG</button>
@@ -626,7 +627,9 @@
         <kbd>0 / 1</kbd><span>适应窗口 / 100% 原始比例</span>
         <kbd>Ctrl + Enter</kbd><span>在译文框内：标记「已校」并跳至下一气泡</span>
         <kbd>译文换行</kbd><span>在译文框内换行可手动指定断列 / 断行位置</span>
-        <kbd>J / K</kbd><span>下一框 / 上一框（翻校列表与画布同步选中）</span>
+        <kbd>J / K</kbd><span>下一框 / 上一框（自动居中视口并同步选中）</span>
+        <kbd>F</kbd><span>聚焦并居中当前气泡框（无选中时定位首个）</span>
+        <kbd>P</kbd><span>进入 / 退出成品阅读预览（支持手机 / 网页模式）</span>
         <kbd>A</kbd><span>当前框标「已校」并跳下一复核框</span>
         <kbd>Q</kbd><span>当前框标「存疑」并跳下一复核框</span>
         <kbd>Shift + A</kbd><span>接受本页：本页所有已有译文的框标「已校」</span>
@@ -635,6 +638,81 @@
       </div>
     </div>
   </dialog>
+
+
+  <!-- 依赖感知批量处理配置弹窗 -->
+  <dialog id="batchDialog" class="sheet-dialog">
+    <div class="dlg">
+      <div class="dlg-head">
+        <div><span class="eyebrow">批量流水线</span><h2>批量处理配置</h2></div>
+        <button id="closeBatchBtn" class="icon-btn" data-icon="close" aria-label="关闭"></button>
+      </div>
+      <div class="batch-grid">
+        <section class="batch-sec">
+          <h3>1. 选择要执行的步骤</h3>
+          <div class="batch-checks" id="batchStageChecks">
+            <label class="batch-chip"><input type="checkbox" value="detect" checked><span>切框</span><small>无前置</small></label>
+            <label class="batch-chip"><input type="checkbox" value="ocr" checked><span>识字 (OCR)</span><small>需切框</small></label>
+            <label class="batch-chip"><input type="checkbox" value="inpaint" checked><span>修图</span><small>需切框</small></label>
+            <label class="batch-chip"><input type="checkbox" value="translate" checked><span>初翻</span><small>需识字</small></label>
+          </div>
+          <div class="batch-toggles">
+            <label class="batch-toggle"><input type="checkbox" id="batchAutoDeps" checked><span>自动补齐缺失的前置依赖</span></label>
+            <label class="batch-toggle"><input type="checkbox" id="batchForceRerun"><span>强制重跑已完成的所选步骤（如重翻/重修）</span></label>
+          </div>
+        </section>
+        <section class="batch-sec">
+          <h3>2. 选择页面范围</h3>
+          <div class="batch-scopes" id="batchScopeGroup" role="radiogroup" aria-label="页面范围">
+            <label class="batch-scope"><input type="radio" name="batchScope" value="incomplete" checked><span>未完成页</span></label>
+            <label class="batch-scope"><input type="radio" name="batchScope" value="completed"><span>已完成页</span></label>
+            <label class="batch-scope"><input type="radio" name="batchScope" value="all"><span>全部页</span></label>
+            <label class="batch-scope"><input type="radio" name="batchScope" value="selected"><span>指定页面</span></label>
+          </div>
+        </section>
+        <section class="batch-sec">
+          <div class="batch-sec-head">
+            <h3>3. 执行预览与依赖检查</h3>
+            <span id="batchSummaryText" class="batch-summary-pill">计算中…</span>
+          </div>
+          <div id="batchWarnings" class="batch-warnings hidden"></div>
+          <div id="batchPagePreview" class="batch-page-list"></div>
+        </section>
+      </div>
+      <div class="dlg-foot">
+        <button type="button" id="cancelBatchBtn" class="btn ghost">取消</button>
+        <button type="button" id="confirmBatchBtn" class="btn primary">开始批量处理</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 成品阅读预览模式（手机阅读 / 漫画网页阅读） -->
+  <div id="mangaPreviewOverlay" class="preview-overlay hidden" role="dialog" aria-modal="true" aria-label="成品阅读预览">
+    <div class="preview-topbar">
+      <div class="preview-brand">
+        <span id="previewPageTitle" class="preview-title">未选择页面</span>
+        <span id="previewPageCounter" class="preview-counter">0 / 0</span>
+      </div>
+      <div class="preview-controls">
+        <div class="preview-seg" role="group" aria-label="阅读模式">
+          <button type="button" id="previewModePhoneBtn" class="preview-seg-btn" data-preview-mode="phone">手机阅读</button>
+          <button type="button" id="previewModeWebBtn" class="preview-seg-btn active" data-preview-mode="web">漫画网页阅读</button>
+        </div>
+        <div class="preview-seg" role="group" aria-label="缩放方式">
+          <button type="button" id="previewFitWidthBtn" class="preview-seg-btn active" data-preview-fit="width">适应栏宽</button>
+          <button type="button" id="previewFitHeightBtn" class="preview-seg-btn" data-preview-fit="height">适应高度</button>
+        </div>
+        <button type="button" id="previewPrevBtn" class="preview-btn" title="上一页 (← / K)">上一页</button>
+        <button type="button" id="previewNextBtn" class="preview-btn" title="下一页 (→ / J)">下一页</button>
+        <button type="button" id="previewCloseBtn" class="preview-btn primary" title="退出预览 (Esc / P)">退出预览</button>
+      </div>
+    </div>
+    <div id="previewScrollArea" class="preview-scroll" data-mode="web">
+      <div id="previewFrame" class="preview-frame" data-mode="web">
+        <canvas id="previewCanvas"></canvas>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="/app.js"></script>
 </body>
