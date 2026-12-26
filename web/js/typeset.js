@@ -1,4 +1,5 @@
 import { layoutInShape, spanAt, profileCentroid } from './layout/shape.js';
+import { estimateSafeExpandedRect } from './white-bubble.js';
 
 export const FONT_FAMILIES = {
   // 优先汉化组字体包（基本字体 7 款：兰亭中黑/大黑、准雅宋/特雅宋、华康圆体 W5/W7/W9）。
@@ -690,11 +691,14 @@ export function planVerticalGlyph(token, opts = {}) {
 
   if (cls === PUNCT_CLASS.NORMAL) return out;
 
-  // 优先使用 Unicode 竖排呈现形；字体没有该字形时回退到「原字 + 旋转」
+  // 优先使用 Unicode 竖排呈现形；字体缺失 U+FE10-U+FE19/U+FE30 时启用几何回退或旋转，避免豆腐块
   let display = raw;
   const form = VERTICAL_FORMS[raw];
   if (form && !isMissingGlyph(form, weight, fontCss)) {
     display = form;
+  } else if (form && (raw === '…' || raw === '‥' || raw === '：' || raw === '；' || raw === '。' || raw === '、' || raw === '，')) {
+    out.geometricFallback = raw;
+    if (cls === PUNCT_CLASS.ROTATE) out.rotate = true;
   } else if (cls === PUNCT_CLASS.ROTATE) {
     out.rotate = true;
   }
@@ -737,6 +741,90 @@ export function planVerticalGlyph(token, opts = {}) {
   out.dx = -(ink.x0 + ink.x1) / 2;
   out.dy = -(ink.y0 + ink.y1) / 2;
   return out;
+}
+
+const GEOMETRIC_PUNCT_SUPPORTED = new Set(['…', '‥', '：', '；', '。', '、', '，']);
+
+/**
+ * 字体缺少竖排呈现形（U+FE10-U+FE19 / U+FE30）时的几何矢量回退绘制。
+ * 返回 true 表示已用 Canvas 几何图元绘制，调用方无需再 fillText 避免豆腐块。
+ *
+ * 落位说明：几何图元自带相对字格中心的偏移（句读点偏右上、竖省略号竖排三点），
+ * 画在字格原点即可；**不要**再叠加 planVerticalGlyph 的 dx/dy——
+ * 那组位移是按「原字墨迹盒」算的，叠上去会把标点推出字格。
+ */
+export function drawGeometricVerticalPunct(ctx, ch, fontSize, st = {}, { scale = 1 } = {}) {
+  if (!ctx || typeof ctx.arc !== 'function' || typeof ctx.beginPath !== 'function' || !GEOMETRIC_PUNCT_SUPPORTED.has(ch)) return false;
+  const r = Math.max(1, fontSize * 0.085);
+  const fill = st.fillColor || '#111111';
+  const stroke = st.strokeColor || '#ffffff';
+  const sw = Math.max(0, (st.strokeWidth || 0) * scale);
+
+  const drawDot = (cx, cy, rad) => {
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    if (sw > 0) {
+      ctx.lineWidth = sw;
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+
+  ctx.save();
+  if (ch === '…') {
+    const step = fontSize * 0.28;
+    drawDot(0, -step, r);
+    drawDot(0, 0, r);
+    drawDot(0, step, r);
+  } else if (ch === '‥') {
+    const step = fontSize * 0.2;
+    drawDot(0, -step, r);
+    drawDot(0, step, r);
+  } else if (ch === '：') {
+    const step = fontSize * 0.16;
+    drawDot(-step, 0, r * 1.05);
+    drawDot(step, 0, r * 1.05);
+  } else if (ch === '；') {
+    const step = fontSize * 0.16;
+    drawDot(-step, 0, r * 1.05);
+    drawDot(step, -r * 0.3, r * 1.05);
+    ctx.beginPath();
+    ctx.moveTo(step + r * 0.6, -r * 0.1);
+    ctx.quadraticCurveTo(step + r * 0.8, r * 2.1, step - r * 1.1, r * 2.4);
+    ctx.lineWidth = Math.max(1, r * 0.9);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = fill;
+    ctx.stroke();
+  } else if (ch === '。') {
+    ctx.beginPath();
+    ctx.arc(fontSize * 0.24, -fontSize * 0.24, r * 1.35, 0, Math.PI * 2);
+    ctx.lineWidth = Math.max(1, fontSize * 0.06);
+    ctx.strokeStyle = fill;
+    ctx.stroke();
+  } else if (ch === '、') {
+    ctx.beginPath();
+    ctx.moveTo(fontSize * 0.14, -fontSize * 0.34);
+    ctx.quadraticCurveTo(fontSize * 0.26, -fontSize * 0.22, fontSize * 0.32, -fontSize * 0.1);
+    ctx.lineWidth = Math.max(1.2, fontSize * 0.09);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = fill;
+    ctx.stroke();
+  } else if (ch === '，') {
+    const cx = fontSize * 0.24;
+    const cy = -fontSize * 0.26;
+    drawDot(cx, cy, r * 1.1);
+    ctx.beginPath();
+    ctx.moveTo(cx + r * 0.7, cy + r * 0.2);
+    ctx.quadraticCurveTo(cx + r * 0.9, cy + r * 2.2, cx - r * 0.9, cy + r * 2.5);
+    ctx.lineWidth = Math.max(1, r * 0.9);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = fill;
+    ctx.stroke();
+  }
+  ctx.restore();
+  return true;
 }
 
 /* ------------------------------------------------------------
@@ -933,6 +1021,7 @@ function drawTypesetTextRect(c, box, canvasW, canvasH, scale = 1) {
         let rotate = false;
         let dx = 0;
         let dy = 0;
+        let geoPunct = null;
         if (isPair || (isLatin && len <= 2)) {
           // 纵中横：短英文 / 成对标点整体横排，不参与竖排标点落位
           rotate = false;
@@ -953,6 +1042,11 @@ function drawTypesetTextRect(c, box, canvasW, canvasH, scale = 1) {
           rotate = plan.rotate;
           dx = plan.dx;
           dy = plan.dy;
+          geoPunct = plan.geometricFallback || null;
+        }
+        if (geoPunct && drawGeometricVerticalPunct(c, geoPunct, runFont, st, { scale })) {
+          c.restore();
+          return;
         }
         if (dx || dy) c.translate(dx, dy);
         if (rotate) c.rotate(Math.PI / 2);
@@ -1051,10 +1145,17 @@ function autoFitBoxFontRect(box, imgW, imgH) {
   const bw = box.w * imgW;
   const bh = box.h * imgH;
   const minDim = Math.min(bw, bh);
-  // 自适应上限：常规对话气泡在大框时允许稍大字号以匹配中文阅读舒适度，不再硬卡 26px
-  const baseCap = (box.preset === 'shout' || box.preset === 'sfx') ? 40 : 30;
-  const sizeCap = minDim >= 200 ? baseCap + 6 : baseCap;
-  const maxTry = Math.min(sizeCap, Math.max(14, Math.round(minDim * 0.42)));
+  // 自适应上限：按预设与气泡尺寸等比放宽，避免标题/拟声/大喊框被过严的 30px 上限压小，同时受 fitsInsideBox 严格约束不溢出
+  let maxTry;
+  if (box.preset === 'title' || box.preset === 'sfx') {
+    maxTry = Math.min(120, Math.max(24, Math.round(minDim * 0.65)));
+  } else if (box.preset === 'shout') {
+    maxTry = Math.min(96, Math.max(20, Math.round(minDim * 0.55)));
+  } else {
+    const baseCap = 34;
+    const scaledCap = minDim >= 160 ? Math.min(60, Math.round(minDim * 0.34)) : baseCap;
+    maxTry = Math.min(Math.max(baseCap, scaledCap), Math.max(14, Math.round(minDim * 0.45)));
+  }
   let chosen = 12;
   for (let fs = maxTry; fs >= 12; fs--) {
     if (fitsInsideBox(box, fs, bw, bh)) {
@@ -1278,6 +1379,7 @@ function drawTypesetTextShape(c, box, canvasW, canvasH, scale = 1) {
         let rotate = false;
         let dx = 0;
         let dy = 0;
+        let geoPunct = null;
         if (isPair || (isLatin && len <= 2)) {
           rotate = false;
         } else if (isLatin) {
@@ -1297,6 +1399,11 @@ function drawTypesetTextShape(c, box, canvasW, canvasH, scale = 1) {
           rotate = plan.rotate;
           dx = plan.dx;
           dy = plan.dy;
+          geoPunct = plan.geometricFallback || null;
+        }
+        if (geoPunct && drawGeometricVerticalPunct(c, geoPunct, runFont, st, { scale })) {
+          c.restore();
+          continue;
         }
         if (dx || dy) c.translate(dx, dy);
         if (rotate) c.rotate(Math.PI / 2);
@@ -1348,4 +1455,24 @@ export function drawTypesetText(c, box, canvasW, canvasH, scale = 1) {
 export function autoFitBoxFont(box, imgW, imgH) {
   if (hasShapeProfile(box)) return autoFitBoxFontShape(box, imgW, imgH);
   return autoFitBoxFontRect(box, imgW, imgH);
+}
+
+/**
+ * 安全扩框后的文字排版区域（只向纯白气泡内部外扩，遇黑边/网点/邻框自动停止）。
+ * 未传入像素数据时直接回退为常规 computeSafeTextBox。
+ */
+export function computeExpandedTextBox(box, imageData, imgW, imgH, otherBoxes = [], opts = {}) {
+  if (!box || !imgW || !imgH) return null;
+  let targetBox = box;
+  if (imageData && imageData.data) {
+    try {
+      const expanded = estimateSafeExpandedRect(box, imageData.data, imgW, imgH, otherBoxes, opts);
+      if (expanded && expanded.w >= box.w && expanded.h >= box.h) {
+        targetBox = { ...box, x: expanded.x, y: expanded.y, w: expanded.w, h: expanded.h };
+      }
+    } catch {
+      // 安全回退到原始框
+    }
+  }
+  return computeSafeTextBox(targetBox.w * imgW, targetBox.h * imgH, targetBox.writingMode || 'vertical');
 }

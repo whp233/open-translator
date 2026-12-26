@@ -67,6 +67,8 @@ export class HistoryManager {
 
   canUndo() { return (this._stack()?.undo.length || 0) > 0; }
   canRedo() { return (this._stack()?.redo.length || 0) > 0; }
+  peekUndo() { const u = this._stack()?.undo; return u?.length ? u[u.length - 1] : null; }
+  peekRedo() { const r = this._stack()?.redo; return r?.length ? r[r.length - 1] : null; }
 
   /** 当前页最近一条影响指定气泡的记录（用于「撤回此框」按钮的提示文案）。 */
   lastEntryForBox(boxId) {
@@ -141,7 +143,14 @@ export class HistoryManager {
     const s = this._stack();
     if (!s) return null;
     const id = String(boxId);
-    const scopedIdx = s.undo.findIndex((e) => e.scope?.type === 'box' && String(e.scope.boxId) === id);
+    let scopedIdx = -1;
+    for (let i = s.undo.length - 1; i >= 0; i--) {
+      const e = s.undo[i];
+      if (e.scope?.type === 'box' && String(e.scope.boxId) === id) {
+        scopedIdx = i;
+        break;
+      }
+    }
     if (scopedIdx >= 0) {
       const entry = s.undo[scopedIdx];
       s.undo.splice(scopedIdx, 1);
@@ -150,7 +159,14 @@ export class HistoryManager {
       this.onChange?.();
       return entry;
     }
-    const pageIdx = s.undo.findIndex((e) => e.boxDiff && e.boxDiff[id]);
+    let pageIdx = -1;
+    for (let i = s.undo.length - 1; i >= 0; i--) {
+      const e = s.undo[i];
+      if (e.boxDiff && e.boxDiff[id]) {
+        pageIdx = i;
+        break;
+      }
+    }
     if (pageIdx < 0) return null;
     const entry = s.undo[pageIdx];
     const diff = entry.boxDiff[id];

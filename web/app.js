@@ -283,19 +283,38 @@ async function flushDirtyLayers() {
   }
 }
 
+let saveInFlight = null;
 async function saveProjectNow({ silent = false } = {}) {
   if (!state.project) return;
+  if (saveInFlight) {
+    await saveInFlight.catch(() => {});
+  }
   clearTimeout(state.saveTimer);
-  state.project.workContext = els.workContextInput.value.trim();
-  state.project.stylePrompt = els.stylePromptInput.value;
-  await flushDirtyLayers();
-  await api(`/api/projects/${state.project.id}`, {
-    method: 'PUT',
-    body: JSON.stringify(state.project),
-  });
-  state.dirtyProject = false;
-  setSaveState('saved');
-  if (!silent) setStatus('工程与修补层已保存');
+  const saveVer = state.editVer;
+  const projectSnapshot = state.project;
+  projectSnapshot.workContext = els.workContextInput.value.trim();
+  projectSnapshot.stylePrompt = els.stylePromptInput.value;
+  const run = (async () => {
+    await flushDirtyLayers();
+    await api(`/api/projects/${projectSnapshot.id}`, {
+      method: 'PUT',
+      body: JSON.stringify(projectSnapshot),
+    });
+    if (saveVer === state.editVer) {
+      state.dirtyProject = false;
+      setSaveState('saved');
+    } else {
+      state.dirtyProject = true;
+      setSaveState('dirty');
+    }
+    if (!silent) setStatus('工程与修补层已保存');
+  })();
+  saveInFlight = run;
+  try {
+    await run;
+  } finally {
+    if (saveInFlight === run) saveInFlight = null;
+  }
 }
 
 function renderBatchErrors() {
@@ -622,7 +641,13 @@ async function loadProject(projectId) {
 
 async function selectPage(pageId, { skipFlush = false, resetZoom = false } = {}) {
   if (!skipFlush && (state.dirtyProject || state.dirtyPaint || state.dirtyAuto)) {
-    await saveProjectNow({ silent: true }).catch(() => {});
+    try {
+      await saveProjectNow({ silent: true });
+    } catch (err) {
+      setSaveState('error');
+      showToast(`切换页面前保存失败，已留在当前页以免丢失改动：${err.message || err}`, 'error', 4200);
+      return;
+    }
   }
   // 历史按页分组：切页不丢上一页的撤回记录（撤回后可直接复用 OCR / 译文）
   history.setPage(pageId);
@@ -1087,6 +1112,9 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
       body: JSON.stringify({
         boxes: translatable,
         targetIds: targetIds || undefined,
+        // 用户显式点「重翻此框」时必须绕过翻译缓存：原文与上下文指纹都没变时缓存必然命中，
+        // 结果是 0 次模型调用、译文原样返回，等于没翻。整页重跑仍然走缓存复用（ADR-20）。
+        force: targetIds && targetIds.length ? true : undefined,
         // 传页标识：服务端按「原文 + 上下文指纹」复用本页既有译文，撤回后重跑不再重复调用模型
         projectId: state.project?.id,
         pageId: page.id,

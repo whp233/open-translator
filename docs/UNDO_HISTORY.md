@@ -25,6 +25,11 @@ history.push({
 - `history.undoBox(boxId)` 只回滚这一个框：
   1. 先找**框级**记录（样式/译文/状态/删除/单框重识重翻）→ 整条出栈并进入重做栈；
   2. 找不到再看**整页**记录里这个框的差异 → 只回滚该框，并补一条新的框级记录，`Ctrl+Z` 仍能把它整体撤销回去。
+
+  > **2026-12-27 修正**：找记录的方向从「最早一条」改成「**最近一条**」。此前 `undoBox` 用 `findIndex`
+  > 命中的是该框**最旧**一次改动，而按钮提示文案（`lastEntryForBox`）一直显示的是**最近**一次——
+  > 同一框改三次再点「撤回」，退回的却是第一次，文案与实际行为对不上。现已与文案语义对齐。
+  > 见 `docs/PATCH_REVIEW_2026-12-27.md`。
 - 界面：翻校列表每个气泡卡片上多一个「撤回」按钮（提示文案显示将撤回的操作名），选中气泡后 `Alt+Z` 也能撤回当前框。
 
 实现位置：`web/js/history.js`（无 DOM 依赖，可单测）、`web/js/canvas-engine.js` 的 `applyHistoryEntry(entry, dir, opts)`、`web/js/ui.js` 的卡片按钮、`web/app.js` 的 `undoBoxById()`。
