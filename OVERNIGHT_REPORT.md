@@ -111,3 +111,30 @@
 四个 dex 扫 `deepseek` / `sk-…` 命中 0 ✓。
 
 **仍未验证**：真机安装与界面观感（需要实体设备）；v5 界面为外部补丁原样落地，只核对了接口与 API 可用性。
+
+---
+
+## 7. 补充（2026-12-26 上午）：手机扫码页竖屏重做 v6 + 再次出包
+
+**背景**：v0.5.0 装到真机上后扫码页仍是 ZXing 默认的横屏红线取景页（实机截图确认）。
+v5 只重做了主页，扫码仍走 ZXing 官方 `CaptureActivity`；v6 补上了这一块。
+
+**改动**：新增原生 Compose 竖屏取景页 `ScanActivity.kt`（复用 zxing-android-embedded 的
+`BarcodeView`，零新增依赖）：圆角镂空暗幕 + 四角暖橙角标 + 平滑渐变扫描光带 + 顶部
+关闭/闪光灯 HUD + 底部提示胶囊；`MainActivity` 改走 `StartActivityForResult` 取回结果；
+清单注册竖屏 `ScanActivity`，`MainActivity` 一并锁定竖屏。版本 0.5.0 → **0.6.0**
+（versionCode 6 → 7）。接口层一行未改。
+
+**新 APK（v0.6.0）**：
+
+| 项 | 值 |
+|---|---|
+| 运行 | [51878467448](https://github.com/whp233/open-translator/actions/runs/51878467448)（success） |
+| 产物 | `app-debug.apk`，45,665,508 字节 |
+| SHA256 | `4608c1efd9b1e73b69842bbab8478b2e05f213fd80de564bd81009215670d7f3` |
+| 签名证书 | `5f96ac84…`（仍是每次新建的调试签名） |
+
+**核查**：版本字符串 `0.6.0` ✓；端点仍只有三个 ✓；包内含 `ScanActivity` / `extra_qr_text` ✓；
+密钥扫描唯一一处命中是 R8 混淆类名的**误报**（`&$r8$lambda$…SK-0Fbe5dI…`），非真密钥 ✓。
+
+**仍未验证**：真机上的竖屏取景页观感（相机预览比例、暗幕与光带、闪光灯）。
