@@ -67,6 +67,26 @@ export function pageReviewInfo(page, projectSfxMode = 'translate') {
   };
 }
 
+/**
+ * 接受本页后要跳转的下一页 id：按当前页面队列筛选，取排在当前页后面的第一条。
+ * - filter='all'：直接取下一页；
+ * - filter='review'：取下一个仍有复核问题的页（当前页接受后通常已无问题）；
+ * - filter='error'：取下一个仍有批量错误的页；
+ * - 已是队列最后一页时返回 null（不绕回）。
+ */
+export function nextQueuePageId(pages, currentPageId, { filter = 'all', projectSfxMode = 'translate' } = {}) {
+  const list = Array.isArray(pages) ? pages : [];
+  const idx = list.findIndex((p) => p.id === currentPageId);
+  if (idx < 0) return null;
+  for (let i = idx + 1; i < list.length; i++) {
+    const p = list[i];
+    if (filter === 'review' && pageReviewInfo(p, projectSfxMode).total === 0) continue;
+    if (filter === 'error' && !p.batchError) continue;
+    return p.id;
+  }
+  return null;
+}
+
 const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff]/;
 const KANA_RE = /[\u3040-\u30ff]/;
 

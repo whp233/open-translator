@@ -3,7 +3,7 @@ import {
   saveSettingsToStorage, loadTheme, applyTheme, history, cloneBoxes, cloneBox, isSfxKept,
 } from './js/state.js';
 import { api, escapeHtml, loadImage, readFileAsDataUrl } from './js/api.js';
-import { pageReviewInfo, reviewBoxIds, pruneInvalidCandidateBoxes } from './js/page-status.js';
+import { pageReviewInfo, reviewBoxIds, pruneInvalidCandidateBoxes, nextQueuePageId } from './js/page-status.js';
 import { STAGE_LABELS, planBatchExecution } from './js/batch-plan.js';
 import { resolvePreviewMode, stepPreviewIndex, computePreviewStageMetrics } from './js/preview-mode.js';
 import { hydrateIcons } from './js/icons.js';
@@ -1605,8 +1605,11 @@ function reviewMarkCurrent(status) {
   if (nextId !== box.id) selectBoxById(nextId, { center: true });
 }
 
-/** 接受本页：所有已有译文、非拟声保留、尚未已校的气泡 → 已校。 */
-function acceptPageTranslations() {
+/**
+ * 接受本页：所有已有译文、非拟声保留、尚未已校的气泡 → 已校；
+ * 接受成功后按当前队列筛选（全部 / 待复核 / 错误）自动跳到下一页。
+ */
+async function acceptPageTranslations() {
   const page = currentPage();
   if (!page?.boxes?.length) {
     showToast('本页还没有气泡框', 'error');
@@ -1623,6 +1626,17 @@ function acceptPageTranslations() {
   }
   const remain = (state.project?.pages || []).filter((p) => pageReviewInfo(p, sfxMode).total > 0).length;
   showToast(`已接受本页 ${n} 个气泡为「已校」${remain ? `，队列还有 ${remain} 页待复核` : '，全部页面已复核'}`, 'success', 3600);
+  const nextId = nextQueuePageId(state.project?.pages || [], page.id, {
+    filter: state.pageQueueFilter,
+    projectSfxMode: sfxMode,
+  });
+  if (!nextId) return;
+  try {
+    await selectPage(nextId);
+    if (state.pageQueueFilter === 'review') focusFirstIssueBox(currentPage());
+  } catch (err) {
+    showToast(`跳到下一页失败: ${err.message}`, 'error');
+  }
 }
 
 /** 键盘 J / K：按阅读顺序切换上一框 / 下一框。 */
@@ -2285,7 +2299,7 @@ function bindEvents() {
     if (e.key === 'Escape' && (e.target.classList.contains('dst') || e.target.classList.contains('src'))) {
       e.preventDefault();
       e.target.blur();
-      setStatus('已退出编辑：J/K 切换气泡，A 接受并跳下一框，Q 标存疑，Shift+A 接受本页');
+      setStatus('已退出编辑：J/K 切换气泡，A 接受并跳下一框，Q 标存疑，Shift+A 接受本页并跳下一页');
       return;
     }
     if (!(e.ctrlKey || e.metaKey) || e.key !== 'Enter') return;
@@ -2657,8 +2671,8 @@ function bindEvents() {
     }
     if (anyDialogOpen()) return;
 
-    // Shift+A（接受本页）跨「翻校 / 排版」两个页签生效：焦点停在排版面板的滑杆 / 下拉 / 颜色等非文本控件上时也能触发；文本输入框内仍正常输入大写 A
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'a' && !isTextEntry()) {
+    // Shift+A（接受本页并跳下一页）跨「翻校 / 排版」两个页签生效：焦点停在排版面板的滑杆 / 下拉 / 颜色等非文本控件上时也能触发；文本输入框内仍正常输入大写 A
+    if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'a' && !isTextEntry()) {
       e.preventDefault();
       acceptPageTranslations();
       return;

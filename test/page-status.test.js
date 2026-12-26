@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stageStatus, isNoTextPage, pageReviewInfo, reviewBoxIds, pruneInvalidCandidateBoxes } from '../web/js/page-status.js';
+import { stageStatus, isNoTextPage, pageReviewInfo, reviewBoxIds, pruneInvalidCandidateBoxes, nextQueuePageId } from '../web/js/page-status.js';
 
 const STAGES = ['detect', 'ocr', 'inpaint', 'translate'];
 
@@ -141,4 +141,40 @@ test('框选撤回后标记待重修：修图阶段不算完成，重新修图�
   const st2 = stageStatus(page);
   assert.equal(st2.inpaint.done, true);
   assert.equal(st2.inpaint.meta, '已修');
+});
+
+test('接受后跳下一页：全部筛选按页序取下一条，末页返回 null', () => {
+  const pages = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  assert.equal(nextQueuePageId(pages, 'a'), 'b');
+  assert.equal(nextQueuePageId(pages, 'b', { filter: 'all' }), 'c');
+  assert.equal(nextQueuePageId(pages, 'c'), null);
+  assert.equal(nextQueuePageId(pages, 'missing'), null);
+  assert.equal(nextQueuePageId([], 'a'), null);
+});
+
+test('接受后跳下一页：待复核筛选跳过一个已干净的页，直达下一个有待复核问题的页', () => {
+  const done = { id: 'p1', boxes: [{ id: 'b', originalText: 'あ', translatedText: '啊', status: 'proofread' }] };
+  const pending = { id: 'p2', boxes: [{ id: 'b', originalText: 'い', translatedText: '伊', status: 'draft' }] };
+  const clean = { id: 'p3', boxes: [{ id: 'b', originalText: 'う', translatedText: '宇', status: 'proofread' }] };
+  const question = { id: 'p4', boxes: [{ id: 'b', originalText: 'え', translatedText: '江', status: 'question' }] };
+  const untranslated = { id: 'p5', boxes: [{ id: 'b', originalText: 'お', translatedText: '', status: 'pending' }] };
+  const pages = [done, pending, clean, question, untranslated];
+  assert.equal(nextQueuePageId(pages, 'p1', { filter: 'review' }), 'p2');
+  assert.equal(nextQueuePageId(pages, 'p2', { filter: 'review' }), 'p4');
+  assert.equal(nextQueuePageId(pages, 'p4', { filter: 'review' }), 'p5');
+  assert.equal(nextQueuePageId(pages, 'p5', { filter: 'review' }), null);
+  const sfxKeep = { id: 'p6', boxes: [{ id: 'b', originalText: 'ゴ', translatedText: '', sfxMode: 'keep' }] };
+  assert.equal(nextQueuePageId([pending, sfxKeep], 'p2', { filter: 'review', projectSfxMode: 'translate' }), null);
+});
+
+test('接受后跳下一页：错误筛选只在有批量错误的页之间前进', () => {
+  const pages = [
+    { id: 'p1', batchError: { message: 'x' } },
+    { id: 'p2' },
+    { id: 'p3', batchError: { message: 'y' } },
+    { id: 'p4', batchError: { message: 'z' } },
+  ];
+  assert.equal(nextQueuePageId(pages, 'p1', { filter: 'error' }), 'p3');
+  assert.equal(nextQueuePageId(pages, 'p3', { filter: 'error' }), 'p4');
+  assert.equal(nextQueuePageId(pages, 'p4', { filter: 'error' }), null);
 });
