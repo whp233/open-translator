@@ -90,8 +90,10 @@
       </div>
       <div class="filter-chips queue-filter" id="pageQueueFilter" role="group" aria-label="页面队列筛选">
         <button class="filter-chip active" data-page-filter="all">全部</button>
+        <button class="filter-chip error-chip hidden" data-page-filter="error" id="batchErrorChip" title="只显示批量处理中出错的页面">错误 <span id="batchErrorCount">0</span></button>
         <button class="filter-chip" data-page-filter="review" title="只显示还有存疑 / 未译 / 待校气泡的页面">待复核 <span id="reviewPageCount">0</span></button>
       </div>
+      <div id="batchErrorPanel" class="batch-error-panel hidden" role="region" aria-label="批量错误列表"></div>
       <ul id="pageList" class="page-queue" aria-label="页面列表"></ul>
       <div class="queue-foot">
         <span>拖入图片即可追加</span>

@@ -562,7 +562,7 @@ export function createAppServer({
           purpose: 'text_recognition',
         });
 
-        const mapped = parseCollageOcrText(ocrRes.rawText, body.boxIds || []);
+        const mapped = parseCollageOcrText(ocrRes.rawText, body.boxIds || [], { boxOrders: body.boxOrders });
         return sendJson(res, 200, {
           rawText: ocrRes.rawText,
           items: mapped,

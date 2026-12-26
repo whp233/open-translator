@@ -91,15 +91,22 @@ export function renderPageList(els) {
   if (els.reviewPageCount) {
     els.reviewPageCount.textContent = String(pages.filter((p) => infoById.get(p.id).total > 0).length);
   }
+  const errorCount = pages.filter((p) => p.batchError).length;
+  if (els.batchErrorCount) els.batchErrorCount.textContent = String(errorCount);
+  els.batchErrorChip?.classList.toggle('hidden', errorCount === 0);
   if (!pages.length) {
     els.pageList.innerHTML = '<li class="page-queue-empty"><span>还没有页面</span><small>点击右上角「导入」或拖入图片</small></li>';
     return;
   }
   const visible = state.pageQueueFilter === 'review'
     ? pages.filter((p) => infoById.get(p.id).total > 0)
-    : pages;
+    : state.pageQueueFilter === 'error'
+      ? pages.filter((p) => p.batchError)
+      : pages;
   if (!visible.length) {
-    els.pageList.innerHTML = '<li class="page-queue-empty"><span>所有页面都已复核</span><small>没有存疑、未译或待校气泡</small></li>';
+    els.pageList.innerHTML = state.pageQueueFilter === 'error'
+      ? '<li class="page-queue-empty"><span>没有批量错误的页面</span><small>批量处理失败的页面会显示在这里</small></li>'
+      : '<li class="page-queue-empty"><span>所有页面都已复核</span><small>没有存疑、未译或待校气泡</small></li>';
     return;
   }
   els.pageList.innerHTML = visible
@@ -116,6 +123,9 @@ export function renderPageList(els) {
       const issues = issueParts.length
         ? `<span class="page-issues" title="还需人工处理：${issueParts.join('，')}">${issueParts.join(' · ')}</span>`
         : '';
+      const batchErr = p.batchError
+        ? `<span class="page-issues page-batch-error" title="${escapeHtml(`批量处理失败：${p.batchError.stageLabel || '处理'} — ${p.batchError.message || ''}`)}">错误 · ${escapeHtml(p.batchError.stageLabel || '失败')}</span>`
+        : '';
       return `<li class="page-chip ${p.id === state.pageId ? 'active' : ''}" data-page-id="${p.id}" title="${escapeHtml(p.originalFilename)}">
         <div class="page-thumb-wrap">
           <img class="page-thumb" src="${thumbUrl}" loading="lazy" alt="P${idx + 1}" />
@@ -124,7 +134,7 @@ export function renderPageList(els) {
         <div class="page-meta">
           <div class="page-title-row"><b>P${idx + 1}</b><span class="dots">${dots}</span></div>
           <span class="page-name">${escapeHtml(p.originalFilename)}</span>
-          <span class="page-state">${pagesStateText(st)}</span>${issues}
+          <span class="page-state">${pagesStateText(st)}</span>${issues}${batchErr}
         </div>
         <button class="page-del-btn" data-del-page="${p.id}" title="移除此页" aria-label="删除 P${idx + 1}">✕</button>
       </li>`;

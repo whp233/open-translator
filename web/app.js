@@ -9,6 +9,7 @@ import { resolvePreviewMode, stepPreviewIndex, computePreviewStageMetrics } from
 import { hydrateIcons } from './js/icons.js';
 import { PRESETS, autoFitBoxFont, drawTypesetText } from './js/typeset.js';
 import { buildBubbleCollage } from './js/collage.js';
+import { repairCollageBoxes } from './js/collage-parse.js';
 import { buildZipBlob, canvasToPngBytes } from './js/zip.js';
 import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine.js';
 import { routeAndFillBubbles, boxRectPx } from './js/white-bubble.js';
@@ -48,6 +49,9 @@ const els = {
   batchSummaryText: document.getElementById('batchSummaryText'),
   batchWarnings: document.getElementById('batchWarnings'),
   batchPagePreview: document.getElementById('batchPagePreview'),
+  batchErrorChip: document.getElementById('batchErrorChip'),
+  batchErrorCount: document.getElementById('batchErrorCount'),
+  batchErrorPanel: document.getElementById('batchErrorPanel'),
   mangaPreviewOverlay: document.getElementById('mangaPreviewOverlay'),
   previewPageTitle: document.getElementById('previewPageTitle'),
   previewPageCounter: document.getElementById('previewPageCounter'),
@@ -221,6 +225,7 @@ const UI_STYLE = document.documentElement.dataset.uiStyle === 'classic' ? 'class
 
 let runningBatch = false;
 let busyStage = null; // 'detect' | 'ocr' | 'inpaint' | 'translate' | null
+let lastStageError = ''; // 最近一次阶段失败的说明（批量处理用来记录失败原因）
 
 function setStatus(msg) {
   els.statusText.textContent = msg;
@@ -291,7 +296,41 @@ async function saveProjectNow({ silent = false } = {}) {
   if (!silent) setStatus('工程与修补层已保存');
 }
 
+function renderBatchErrors() {
+  const pages = state.project?.pages || [];
+  const errPages = pages
+    .map((page, index) => ({ page, index }))
+    .filter(({ page }) => page.batchError && page.batchError.message);
+  if (els.batchErrorCount) els.batchErrorCount.textContent = String(errPages.length);
+  els.batchErrorChip?.classList.toggle('hidden', errPages.length === 0);
+  if (!els.batchErrorPanel) return;
+  if (!errPages.length) {
+    els.batchErrorPanel.classList.add('hidden');
+    els.batchErrorPanel.innerHTML = '';
+    if (state.pageQueueFilter === 'error') {
+      state.pageQueueFilter = 'all';
+      els.pageQueueFilter?.querySelectorAll('[data-page-filter]').forEach((c) => c.classList.toggle('active', c.dataset.pageFilter === 'all'));
+    }
+    return;
+  }
+  els.batchErrorPanel.classList.remove('hidden');
+  els.batchErrorPanel.innerHTML = `<div class="batch-error-head"><span>批量错误 ${errPages.length} 页（已跳过继续）</span><button type="button" class="batch-error-clear" data-clear-batch-errors title="清除错误提示">清除</button></div>`
+    + errPages.map(({ page, index }) => {
+      const e = page.batchError || {};
+      const stageLabel = e.stageLabel || STAGE_LABELS[e.stage] || '处理';
+      return `<button type="button" class="batch-error-item" data-error-page="${escapeHtml(page.id)}" title="点击跳转到该页查看"><b>P${index + 1}</b> ${escapeHtml(page.originalFilename || '')} · ${escapeHtml(stageLabel)}：${escapeHtml(e.message || '失败')}</button>`;
+    }).join('');
+}
+
+function clearPageError(page, stage = null) {
+  if (!page?.batchError) return;
+  if (stage && page.batchError.stage !== stage) return;
+  delete page.batchError;
+  renderBatchErrors();
+}
+
 function renderPipeline() {
+  renderBatchErrors();
   const page = currentPage();
   const st = stageStatus(page);
   const next = STAGE_KEYS.find((k) => !st[k].done);
@@ -545,6 +584,10 @@ async function loadProject(projectId) {
   }
   history.clear();
   const { project } = await api(`/api/projects/${projectId}`);
+  let repairedOcrPages = 0;
+  for (const pg of project.pages || []) {
+    if (repairCollageBoxes(pg) > 0) repairedOcrPages++;
+  }
   state.project = project;
   state.selectedBoxId = null;
   els.workContextInput.value = project.workContext || '';
@@ -566,6 +609,12 @@ async function loadProject(projectId) {
     syncTypesetInspector(els);
     renderPipeline();
     els.rawOcrOutput.textContent = '（尚未导入图源）';
+  }
+  if (repairedOcrPages > 0) {
+    try { await saveProjectNow({ silent: true }); } catch { /* ignore */ }
+    renderPageList(els);
+    renderBatchErrors();
+    showToast(`已自动修复 ${repairedOcrPages} 页识字编号错位（原文与译文已归位，可继续处理）`, 'info', 5200);
   }
 }
 
@@ -603,7 +652,7 @@ async function selectPage(pageId, { skipFlush = false } = {}) {
 
 // -------------------- 4 大流程核心动作 --------------------
 async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}) {
-  if (!page) { showToast('请先导入并选中一页漫画', 'error'); return false; }
+  if (!page) { lastStageError = '未选择页面'; showToast('请先导入并选中一页漫画', 'error'); return false; }
   if (askOverwrite && page.boxes.some((b) => (b.translatedText || '').trim())) {
     const ok = await showModalConfirm({
       title: '重新切框确认',
@@ -611,7 +660,7 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
       confirmText: '重新切框',
       danger: true,
     });
-    if (!ok) return false;
+    if (!ok) { lastStageError = '已取消重新切框'; return false; }
   }
 
   const beforeBoxes = cloneBoxes(page.boxes);
@@ -658,8 +707,10 @@ async function runDetectStage(page = currentPage(), { askOverwrite = true } = {}
       setStatus(`切框完成 (${res.engine}, 推理 ${res.elapsedMs || 0}ms${rttText})：检测到 ${page.boxes.length} 个气泡`);
     }
     renderPageList(els);
+    clearPageError(page, 'detect');
     return true;
   } catch (err) {
+    lastStageError = err.message || '切框请求失败';
     showToast(`切框失败: ${err.message}`, 'error');
     setStatus(`切框失败: ${err.message}`);
     return false;
@@ -714,6 +765,7 @@ async function runSegmentStage(page = currentPage()) {
 
 async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = false } = {}) {
   if (!page || !page.boxes.length) {
+    lastStageError = page ? '本页没有气泡框' : '未选择页面';
     showToast('请先切框或手动画框', 'error');
     return false;
   }
@@ -784,6 +836,7 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
         showToast(`识字完成 ${res.updated}/${res.total}（${emptyLeft} 个未检出文字，可调框后单点「重识」）`, 'info', 4500);
       }
       setStatus(`识字完成：更新 ${res.updated}/${res.total} 个气泡原文${statParts.length ? `（${statParts.join('，')}）` : ''}`);
+      clearPageError(page, 'ocr');
       return true;
     } catch (bubbleErr) {
       // 只有视觉节点不可达才回退拼图；云端 Key/计费等错误直接暴露，避免二次调用云端
@@ -799,6 +852,7 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
       body: JSON.stringify({
         collageDataUrl: collage.dataUrl,
         boxIds: collage.boxIds,
+        boxOrders: collage.boxOrders,
         baseUrl: state.settings.baseUrl,
       }),
     });
@@ -818,8 +872,10 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
     await saveProjectNow({ silent: true });
     renderPageList(els);
     setStatus(`拼图 OCR 完成：已回填 ${filled}/${page.boxes.length} 个气泡原文`);
+    clearPageError(page, 'ocr');
     return true;
   } catch (err) {
+    lastStageError = err.message || 'OCR 请求失败';
     showToast(`OCR 失败: ${err.message}`, 'error');
     setStatus(`OCR 失败: ${err.message}`);
     return false;
@@ -835,6 +891,7 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
   const inpaintMode = state.settings.inpaintMode === 'fast' ? 'fast' : 'full';
   const fullAuto = inpaintMode !== 'fast';
   if (!targetIds && !page.boxes.length) {
+    lastStageError = '本页没有气泡框';
     showToast('本页还没有气泡框，请先切框或手动画框', 'info');
     return false;
   }
@@ -889,6 +946,7 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
       renderPageList(els);
       setStatus(`零传输修图完成：浏览器直填 ${flatCount} 个白泡（0 次模型调用，拟声框 ${sfxCount} 个保留/待遮字）`);
       showToast(`零传输直填 ${flatCount} 个白泡，未调用视觉模型`, 'success');
+      clearPageError(page, 'inpaint');
       return true;
     }
 
@@ -928,6 +986,7 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
       canvas.requestComposite();
       markDirty();
       setStatus('选中气泡局部修补完成');
+      clearPageError(page, 'inpaint');
       return true;
     }
 
@@ -965,6 +1024,7 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
     const modelTag = s.modelName && s.modelName !== 'none' ? `（${s.modelName}）` : '';
     const heavyTag = s.heavyInkFlat ? `，重墨平涂 ${s.heavyInkFlat}` : '';
     setStatus(`修图完成 (${localText}推理 ${s.elapsedMs || 0}ms${rttText})：无损填白 ${s.solidFilled || 0}，LaMa ${s.lamaInpainted || 0}${modelTag}，残字补修 ${s.residualRepaired || 0}，裁形 ${s.shapeClipped || 0} 框，兜底 ${s.fallbackInpainted || 0}${heavyTag}`);
+    clearPageError(page, 'inpaint');
     return true;
   } catch (err) {
     // 视觉节点离线时保留浏览器已完成的纯白直填，避免整页白做
@@ -979,6 +1039,7 @@ async function runInpaintStage(page = currentPage(), { targetIds = null } = {}) 
       showToast(`视觉节点不可用：已完成白泡直填 ${flatCount} 框，非白框未修`, 'error', 5000);
       return true;
     }
+    lastStageError = err.message || '修图请求失败';
     showToast(`修图失败: ${err.message}`, 'error');
     setStatus(`修图失败: ${err.message}`);
     return false;
@@ -1002,9 +1063,10 @@ function collectPrevPagesContext(page) {
 }
 
 async function runTranslateStage(page = currentPage(), { targetIds = null } = {}) {
-  if (!page || !page.boxes.length) { showToast('当前页没有气泡框', 'error'); return false; }
+  if (!page || !page.boxes.length) { lastStageError = page ? '当前页没有气泡框' : '未选择页面'; showToast('当前页没有气泡框', 'error'); return false; }
   const translatable = page.boxes.filter((b) => !isSfxKept(b) && (b.originalText || '').trim());
   if (!translatable.length) {
+    lastStageError = '没有可翻译的原文（请先识字或关闭「拟声不译」）';
     showToast('没有可翻译的原文（请先识字或关闭「拟声不译」）', 'error');
     return false;
   }
@@ -1058,8 +1120,10 @@ async function runTranslateStage(page = currentPage(), { targetIds = null } = {}
     renderPageList(els);
     const cachedCount = Number(res.stats?.cached || 0);
     setStatus(`初翻完成，已更新 ${(res.translations || []).length} 条台词并自动适配字号${cachedCount ? `（其中 ${cachedCount} 条复用缓存，0 次模型调用）` : ''}`);
+    clearPageError(page, 'translate');
     return true;
   } catch (err) {
+    lastStageError = err.message || '初翻请求失败';
     showToast(`初翻失败: ${err.message}`, 'error');
     setStatus(`初翻失败: ${err.message}`);
     return false;
@@ -1084,6 +1148,7 @@ async function runPagePipeline(page = currentPage()) {
   if (!stageStatus(page).translate.done) {
     if (!(await runTranslateStage(page))) return false;
   }
+  clearPageError(page);
   return true;
 }
 
@@ -1167,11 +1232,19 @@ function openBatchDialog() {
 }
 
 async function runStageByKey(page, stageKey, { forceRerun = false } = {}) {
-  if (stageKey === 'detect') return runDetectStage(page, { askOverwrite: false });
-  if (stageKey === 'ocr') return runOcrStage(page, { force: forceRerun });
-  if (stageKey === 'inpaint') return runInpaintStage(page);
-  if (stageKey === 'translate') return runTranslateStage(page);
-  return true;
+  lastStageError = '';
+  try {
+    let ok = true;
+    if (stageKey === 'detect') ok = await runDetectStage(page, { askOverwrite: false });
+    else if (stageKey === 'ocr') ok = await runOcrStage(page, { force: forceRerun });
+    else if (stageKey === 'inpaint') ok = await runInpaintStage(page);
+    else if (stageKey === 'translate') ok = await runTranslateStage(page);
+    if (!ok && !lastStageError) lastStageError = `${STAGE_LABELS[stageKey] || stageKey}未完成`;
+    return Boolean(ok);
+  } catch (err) {
+    lastStageError = err?.message || String(err) || '未知错误';
+    return false;
+  }
 }
 
 async function executeBatchPlan(plan) {
@@ -1180,24 +1253,56 @@ async function executeBatchPlan(plan) {
   runningBatch = true;
   renderPipeline();
   let doneCount = 0;
+  const failed = [];
   try {
     for (let i = 0; i < runnable.length; i++) {
       const it = runnable[i];
       const p = (state.project?.pages || []).find((pg) => pg.id === it.pageId);
       if (!p) continue;
-      await selectPage(p.id);
       const stepLabels = it.stagesToRun.map((k) => STAGE_LABELS[k]).join(' → ');
-      showToast(`批量处理 (${i + 1}/${runnable.length})：${p.originalFilename}（${stepLabels}）`, 'info', 2400);
-      for (const stageKey of it.stagesToRun) {
-        const ok = await runStageByKey(p, stageKey, { forceRerun: plan.forceRerun });
-        if (!ok) {
-          showToast(`批量处理在 ${p.originalFilename} 的「${STAGE_LABELS[stageKey]}」暂停`, 'error');
-          return;
+      let failedStage = null;
+      try {
+        await selectPage(p.id);
+        showToast(`批量处理 (${i + 1}/${runnable.length})：${p.originalFilename}（${stepLabels}）`, 'info', 2400);
+        for (const stageKey of it.stagesToRun) {
+          const ok = await runStageByKey(p, stageKey, { forceRerun: plan.forceRerun });
+          if (!ok) {
+            failedStage = {
+              stage: stageKey,
+              stageLabel: STAGE_LABELS[stageKey] || stageKey,
+              message: lastStageError || `${STAGE_LABELS[stageKey] || stageKey}未成功`,
+            };
+            break;
+          }
         }
+      } catch (err) {
+        failedStage = { stage: 'page', stageLabel: '加载/执行', message: err?.message || String(err) || '未知错误' };
       }
-      doneCount++;
+      const pages = state.project?.pages || [];
+      const pageIndex = pages.findIndex((pg) => pg.id === p.id);
+      if (failedStage) {
+        // 本页失败：记录到该页（持久化并显示在队列「错误」里），跳过本页剩余步骤，直接继续下一页
+        p.batchError = { ...failedStage, at: Date.now() };
+        failed.push({ pageId: p.id, index: pageIndex + 1, filename: p.originalFilename, ...failedStage });
+        renderBatchErrors();
+        renderPageList(els);
+        showToast(`P${pageIndex + 1} ${p.originalFilename}「${failedStage.stageLabel}」失败，已跳过并继续下一页：${failedStage.message}`, 'error', 5200);
+      } else {
+        delete p.batchError;
+        doneCount++;
+        renderBatchErrors();
+        renderPageList(els);
+      }
+      try { await saveProjectNow({ silent: true }); } catch { /* 保存失败不打断批量 */ }
     }
-    if (doneCount > 0) showToast(`批量处理完成 ${doneCount}/${runnable.length} 页`, 'success');
+    if (failed.length) {
+      const names = failed.slice(0, 3).map((f) => `P${f.index}·${f.stageLabel}`).join('、') + (failed.length > 3 ? ` 等 ${failed.length} 页` : '');
+      showToast(`批量处理结束：成功 ${doneCount}/${runnable.length} 页，失败 ${failed.length} 页（${names}），可点队列上方「错误」查看原因`, 'error', 7000);
+      setStatus(`批量处理结束：成功 ${doneCount}/${runnable.length} 页，失败 ${failed.length} 页（已跳过失败页继续）`);
+    } else if (doneCount > 0) {
+      showToast(`批量处理完成 ${doneCount}/${runnable.length} 页`, 'success');
+      setStatus(`批量处理完成：${doneCount}/${runnable.length} 页`);
+    }
   } finally {
     runningBatch = false;
     renderPipeline();
@@ -1946,9 +2051,29 @@ function bindEvents() {
   els.pageQueueFilter.addEventListener('click', (e) => {
     const chip = e.target.closest('[data-page-filter]');
     if (!chip) return;
-    state.pageQueueFilter = chip.dataset.pageFilter === 'review' ? 'review' : 'all';
+    const f = chip.dataset.pageFilter;
+    state.pageQueueFilter = f === 'review' || f === 'error' ? f : 'all';
     els.pageQueueFilter.querySelectorAll('[data-page-filter]').forEach((c) => c.classList.toggle('active', c === chip));
     renderPageList(els);
+  });
+  els.batchErrorPanel?.addEventListener('click', async (e) => {
+    const clearBtn = e.target.closest('[data-clear-batch-errors]');
+    if (clearBtn) {
+      for (const p of state.project?.pages || []) delete p.batchError;
+      renderBatchErrors();
+      renderPageList(els);
+      try { await saveProjectNow({ silent: true }); } catch { /* ignore */ }
+      return;
+    }
+    const item = e.target.closest('[data-error-page]');
+    if (!item) return;
+    const pid = item.dataset.errorPage;
+    if (pid && pid !== state.pageId) await selectPage(pid);
+    const page = currentPage();
+    if (page?.batchError) {
+      const idx = (state.project?.pages || []).findIndex((x) => x.id === page.id);
+      showToast(`P${idx + 1} · ${page.originalFilename}「${page.batchError.stageLabel || '处理'}」：${page.batchError.message}`, 'error', 6000);
+    }
   });
   els.acceptPageBtn.addEventListener('click', acceptPageTranslations);
 
