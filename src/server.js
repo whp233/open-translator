@@ -575,9 +575,6 @@ export function createAppServer({
         const body = await readJsonBody(req);
         const apiKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
         const baseUrl = body.baseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
-        const workerUrl = (body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765').replace(/\/$/, '');
-        const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
-
         const project = await store.getProject(body.projectId);
         const page = project.pages.find((p) => p.id === body.pageId);
         if (!page) return sendJson(res, 404, { error: '页面不存在' });
@@ -591,22 +588,50 @@ export function createAppServer({
         });
         if (!targetIndices.length) return sendJson(res, 400, { error: '未找到要识别的目标气泡' });
 
-        const imgBuffer = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
-        const mime = guessMimeType(page.rawFile || page.originalFilename || 'x.jpg');
-        const { crops } = await cropWithWorker({
-          workerUrl,
-          workerToken,
-          imageBase64: `data:${mime};base64,${imgBuffer.toString('base64')}`,
-          boxes: targetIndices.map((i) => ({ x: boxes[i].x, y: boxes[i].y, w: boxes[i].w, h: boxes[i].h })),
-        });
-
-        const targets = targetIndices.map((boxIndex, pos) => ({
-          boxIndex,
-          boxId: String(boxes[boxIndex].id),
-          parts: (crops || [])
-            .filter((c) => c.index === pos && c.dataUrl)
-            .sort((a, b) => (a.sub || 0) - (b.sub || 0)),
-        }));
+        // 手机算力节点不暴露 /crops（ADR-16：切块由电脑本机做）。
+        // 优先使用浏览器 Canvas 本地裁好的裁图（body.cropTargets）；缺省时回退视觉节点 /crops（PC Python worker 兼容路径）。
+        const clientCrops = new Map();
+        for (const t of Array.isArray(body.cropTargets) ? body.cropTargets : []) {
+          if (!t || t.boxId == null || !Array.isArray(t.parts)) continue;
+          const parts = t.parts
+            .filter((p) => p && typeof p.dataUrl === 'string' && p.dataUrl.startsWith('data:image/'))
+            .map((p) => ({
+              sub: Number(p.sub) || 0,
+              width: Number(p.width) || 0,
+              height: Number(p.height) || 0,
+              dataUrl: p.dataUrl,
+            }))
+            .sort((a, b) => a.sub - b.sub);
+          clientCrops.set(String(t.boxId), parts);
+        }
+        const useClientCrops = targetIndices.every((i) => clientCrops.has(String(boxes[i].id)));
+        let targets;
+        const cropSource = useClientCrops ? 'client' : 'worker';
+        if (useClientCrops) {
+          targets = targetIndices.map((boxIndex) => ({
+            boxIndex,
+            boxId: String(boxes[boxIndex].id),
+            parts: clientCrops.get(String(boxes[boxIndex].id)),
+          }));
+        } else {
+          const workerUrl = (body.workerUrl || process.env.WORKER_URL || 'http://127.0.0.1:8765').replace(/\/$/, '');
+          const workerToken = body.workerToken || req.headers['x-worker-token'] || process.env.WORKER_TOKEN || '';
+          const imgBuffer = await store.readProjectFile(body.projectId, 'raw', page.rawFile);
+          const mime = guessMimeType(page.rawFile || page.originalFilename || 'x.jpg');
+          const { crops } = await cropWithWorker({
+            workerUrl,
+            workerToken,
+            imageBase64: `data:${mime};base64,${imgBuffer.toString('base64')}`,
+            boxes: targetIndices.map((i) => ({ x: boxes[i].x, y: boxes[i].y, w: boxes[i].w, h: boxes[i].h })),
+          });
+          targets = targetIndices.map((boxIndex, pos) => ({
+            boxIndex,
+            boxId: String(boxes[boxIndex].id),
+            parts: (crops || [])
+              .filter((c) => c.index === pos && c.dataUrl)
+              .sort((a, b) => (a.sub || 0) - (b.sub || 0)),
+          }));
+        }
 
         // 批量拼版 OCR：同页裁图裁到文字后单列拼成少数几张页（每张计 1 个成功页），
         // 段落数 == 格数才按顺序回填，否则整张退回逐泡，不猜归属、不改变“逐泡归属”语义。
@@ -667,6 +692,7 @@ export function createAppServer({
           page: savedPage,
           usage,
           stats,
+          cropSource,
         });
       }
 

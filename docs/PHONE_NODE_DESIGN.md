@@ -181,7 +181,7 @@ INTERNET、CAMERA（仅扫码）、FOREGROUND_SERVICE、WAKE_LOCK、ACCESS_NETWO
 - **手机磁盘/传输**：模型约 300MB，手机需 ≥350MB 空余；Wi-Fi 速度决定首次配对等待时间。
 - **配对通道无 TLS**：局域网明文 HTTP + 一次性 secret/token；仅限可信局域网，不映射公网。
 - **浏览器直连尚未接入 `web/app.js`**：本轮只通过假节点验证 CORS 预检可行；现有检测/修图仍走 Node 代理（设置里填的地址与令牌已自动配置）。
-- 旧 Termux `worker/server.py` 的 `/crops` 仍用于 OCR 裁图与旧路径（ADR-13）；新手机 App 不暴露 `/crops`。
+- OCR 裁图已改为电脑浏览器 Canvas 本地裁块（`web/js/ocr-crops.js` → `/api/ocr-bubbles` 的 `cropTargets`），手机节点无需 `/crops`；旧 Termux `worker/server.py` 的 `/crops` 仅保留为未上传 `cropTargets` 时的兼容回退（ADR-13）。
 
 ## 11. 旧分支资产处置表
 

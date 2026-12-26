@@ -539,3 +539,42 @@ test('单框普通空返回（非截断/复读）不自动重试，交给人工�
   assert.equal(res.data.page.boxes[0].originalText, '');
   assert.deepEqual(cloudCalls.map((c) => c.purpose), ['rich_layout_recognition', 'text_recognition']);
 });
+
+test('OCR 本地裁图：浏览器随请求上传 cropTargets 时不再调用视觉节点 /crops（兼容手机节点）', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ot-ocr-client-crop-'));
+  const app = createAppServer({ projectsDir: dir });
+  const base = await listen(app);
+  const boxes = makeBoxes(2);
+  const worker = createMockWorker({ spec: () => [{ width: 120, height: 120 }] });
+  const workerUrl = await listen(worker.server);
+  const cloud = createMockCloud({
+    responder: (call) => {
+      const num = Number((/bubble_(\d+)/.exec(call.filename) || [])[1] || 1);
+      return ocrResponse(`本地裁图${num}`);
+    },
+  });
+  const cloudUrl = await listen(cloud.server);
+  try {
+    const { projectId, pageId } = await setupPage(base, boxes);
+    const cropPng = makeCropPng(160, 160);
+    const cropTargets = boxes.map((b) => ({
+      boxId: b.id,
+      parts: [{ sub: 0, width: 160, height: 160, dataUrl: `data:image/png;base64,${cropPng.toString('base64')}` }],
+    }));
+    const res = await postJson(
+      `${base}/api/ocr-bubbles`,
+      { projectId, pageId, boxes, baseUrl: cloudUrl, workerUrl, workerToken: '', cropTargets },
+      { 'X-DeepSeek-Key': 'sk-test' },
+    );
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.equal(res.data.cropSource, 'client');
+    assert.equal(worker.calls.length, 0, '不应再调用视觉节点 /crops');
+    assert.equal(res.data.updated, 2);
+    assert.deepEqual(res.data.page.boxes.map((b) => b.originalText), ['本地裁图1', '本地裁图2']);
+  } finally {
+    app.close();
+    worker.server.close();
+    cloud.server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

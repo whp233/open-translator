@@ -9,6 +9,7 @@ import { resolvePreviewMode, stepPreviewIndex, computePreviewStageMetrics } from
 import { hydrateIcons } from './js/icons.js';
 import { PRESETS, autoFitBoxFont, drawTypesetText } from './js/typeset.js';
 import { buildBubbleCollage } from './js/collage.js';
+import { buildOcrCropTargets } from './js/ocr-crops.js';
 import { repairCollageBoxes } from './js/collage-parse.js';
 import { buildZipBlob, canvasToPngBytes } from './js/zip.js';
 import { initCanvasEngine, autoCtx, paintCtx, maskCtx } from './js/canvas-engine.js';
@@ -776,6 +777,10 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
   setStatus(targetBoxIds ? '正在重识选中气泡...' : '正在准备气泡裁图并批量拼版识别...');
   try {
     try {
+      // 裁图在电脑浏览器本地完成：手机算力节点只提供 /detect /inpaint，不提供 /crops（ADR-16）。
+      setStatus('正在本地裁切气泡图片...');
+      const cropTargets = buildOcrCropTargets(state.rawImg, page.boxes, targetBoxIds, { split: true });
+      setStatus(targetBoxIds ? '正在重识选中气泡...' : '正在准备气泡裁图并批量拼版识别...');
       const res = await api('/api/ocr-bubbles', {
         method: 'POST',
         body: JSON.stringify({
@@ -788,6 +793,7 @@ async function runOcrStage(page = currentPage(), { targetBoxIds = null, force = 
           baseUrl: state.settings.baseUrl,
           workerUrl: state.settings.workerUrl,
           workerToken: state.settings.workerToken || '',
+          cropTargets,
         }),
       });
       // 核心修复：务必将服务端识别回填的 boxes 同步回前端内存对象！

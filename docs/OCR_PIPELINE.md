@@ -37,7 +37,7 @@
 
 与旧机制一致，一框一块的裁图 → 1 次调用；一框多块按 `sub` 顺序逐块识别后拼回：
 
-- 视觉节点裁块：`_split_crop` **只做列拆**（多列竖排按列拆开，右→左），**停用行拆**（实测行拆会把竖排文字按字间隙切碎）。`/crops` 接受 `split`（默认 `true`；`false` 整框一次识别，仅调试/对比用），`src/worker/vision-client.js` 的 `cropWithWorker` 默认传 `true`。
+- 裁块：默认由电脑浏览器用 Canvas 本地完成（`web/js/ocr-crops.js`，随 `/api/ocr-bubbles` 上传 `cropTargets`），不再依赖视觉节点 `/crops`，手机算力节点（只提供 /detect、/inpaint）亦可直接识字。规则：框外扩 4–10px → 短边 ≥140 / 长边 ≤840 → `_split_crop` **只做列拆**（多列竖排按列拆开，右→左），**停用行拆**（实测行拆会把竖排文字按字间隙切碎）→ 轻度锐化 → 四周补 24px 白边。未传 `cropTargets` 的旧调用方仍回退视觉节点 `/crops`（PC `worker/server.py` 兼容路径，`src/worker/vision-client.js` 的 `cropWithWorker` 默认 `split=true`）。
 - 几何规则：宽扁（去白边宽高比 >1.15）或窄长（高宽比 ≥2.2）先 `rich` 不行再 `text`；其余先 `text` 不行再 `rich`。
 - 复读/截断保护：单框 OCR 输出 `finish_reason=length` 或清理后 >4000 字一律判空，交由 `text` / `rich` 双向兜底；绝不把复读垃圾回填进气泡。
 - 空结果重试策略（ADR-15）：只有“保护判空”（截断/复读，明确是模型单次异常）且两种 purpose 都没读出时，才用首选 purpose 最多再补 1 次（+1 次调用，统计字段 `guardRetries`）；纯空白/模糊裁块的空结果不自动重试，由用户点「补全空白原文气泡」或单框「重识」手动触发（`force:true`），避免对真空白裁块反复计费。
